@@ -707,9 +707,9 @@ export default function FreeSamplesPage() {
 
       <DeleteConfirmModal
         isOpen={Boolean(deleteId)}
-        onCancel={() => setDeleteId(null)}
+        onClose={() => setDeleteId(null)}
         onConfirm={handleDelete}
-        isDeleting={isDeleting}
+        isLoading={isDeleting}
         title="Delete Free Sample Record"
         description="Are you sure you want to delete this sample record?"
       />

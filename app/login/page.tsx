@@ -11,13 +11,11 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
   const router = useRouter();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    setErrorMsg("");
 
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
@@ -25,23 +23,18 @@ export default function LoginPage() {
       const sessionRes = await fetch("/api/auth/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        credentials: "include",
         body: JSON.stringify({ token }),
       });
-      const sessionData = await sessionRes.json().catch(() => ({}));
+      const sessionData = await sessionRes.json();
       if (!sessionRes.ok) {
         await signOut(auth);
-        throw new Error(
-          sessionData.error ||
-            `Unauthorized or session error (HTTP ${sessionRes.status})`
-        );
+        throw new Error(sessionData.error || "Unauthorized admin account");
       }
       toast.success("Welcome back!");
-      window.location.assign("/dashboard");
+      router.push("/dashboard");
+      router.refresh();
     } catch (err: any) {
-      const msg = err?.message || "Invalid email or password";
-      setErrorMsg(msg);
-      toast.error(msg);
+      toast.error(err?.message || "Invalid email or password");
       setLoading(false);
     }
   };
@@ -120,12 +113,6 @@ export default function LoginPage() {
                 />
               </div>
             </div>
-
-            {errorMsg && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
-                {errorMsg}
-              </div>
-            )}
 
             <button
               type="submit"

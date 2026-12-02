@@ -1,11 +1,8 @@
 {
-  "name": "rns-foods-admin",
+  "name": "masala-admin",
   "main": ".open-next/worker.js",
   "compatibility_date": "2025-03-01",
   "compatibility_flags": ["nodejs_compat"],
-  "build": {
-    "command": "npx --yes @opennextjs/cloudflare build"
-  },
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
@@ -13,7 +10,7 @@
   "services": [
     {
       "binding": "WORKER_SELF_REFERENCE",
-      "service": "rns-foods-admin"
+      "service": "masala-admin"
     }
   ]
 }

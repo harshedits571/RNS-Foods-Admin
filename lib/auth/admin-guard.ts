@@ -37,6 +37,7 @@ export async function verifyFirebaseIdToken(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ idToken }),
+        cache: "no-store",
       }
     );
     if (!res.ok) return null;

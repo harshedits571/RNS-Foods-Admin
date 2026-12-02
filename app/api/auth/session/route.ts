@@ -7,19 +7,19 @@ import {
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
-  try {
-    const ip = getClientIp(request);
-    const rl = checkRateLimit(`admin-login:${ip}`, {
-      limit: 15,
-      windowMs: 60_000,
-    });
-    if (!rl.allowed) {
-      return NextResponse.json(
-        { error: "Too many login attempts. Please wait a minute." },
-        { status: 429 }
-      );
-    }
+  const ip = getClientIp(request);
+  const rl = checkRateLimit(`admin-login:${ip}`, {
+    limit: 15,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many login attempts. Please wait a minute." },
+      { status: 429 }
+    );
+  }
 
+  try {
     const { token } = await request.json();
     if (!token || typeof token !== "string") {
       return NextResponse.json({ error: "Missing token" }, { status: 400 });
@@ -43,16 +43,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const isHttps =
-      request.url.startsWith("https://") ||
-      request.headers.get("x-forwarded-proto") === "https";
     const res = NextResponse.json({ ok: true, email: verified.email });
     res.cookies.set(ADMIN_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: "lax",
       path: "/",
       maxAge: 60 * 60 * 24 * 7,
-      secure: isHttps,
+      secure: process.env.NODE_ENV === "production",
     });
     return res;
   } catch {

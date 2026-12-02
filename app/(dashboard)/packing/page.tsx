@@ -460,7 +460,7 @@ export default function PackingStationPage() {
         </div>
         <button
           type="button"
-          onClick={() => loadQueue(false)}
+          onClick={loadQueue}
           className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-[#F5F5F5] border border-[#E5E5E5] rounded-xl text-xs font-semibold text-[#111111] shadow-sm w-full sm:w-auto justify-center"
         >
           <RefreshCw className="w-4 h-4" /> Refresh Confirmed ({orders.length})

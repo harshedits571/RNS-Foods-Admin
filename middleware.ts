@@ -5,12 +5,8 @@ function hasValidFirebaseSession(token?: string): boolean {
   try {
     const parts = token.split(".");
     if (parts.length !== 3) return false;
-    const rawB64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const padded = rawB64.padEnd(
-      rawB64.length + ((4 - (rawB64.length % 4)) % 4),
-      "="
-    );
-    const payload = JSON.parse(atob(padded));
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const payload = JSON.parse(atob(base64));
     const projectId =
       process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "rnrfoods-2a7f2";
     const now = Math.floor(Date.now() / 1000);
