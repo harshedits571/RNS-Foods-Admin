@@ -8,6 +8,27 @@ import {
   type ScanEvent,
 } from "@/lib/scanner-store";
 
+let cachedProducts: {
+  items: { id: string; name: string; slug: string; variants: any[] }[];
+  expiresAt: number;
+} | null = null;
+
+async function getCachedScannerProducts() {
+  const now = Date.now();
+  if (cachedProducts && cachedProducts.expiresAt > now) {
+    return cachedProducts.items;
+  }
+  const prodSnap = await getDocs(collection(db, "products"));
+  const items = prodSnap.docs.map((d) => ({
+    id: d.id,
+    name: String(d.data().name ?? ""),
+    slug: String(d.data().slug ?? ""),
+    variants: Array.isArray(d.data().variants) ? d.data().variants : [],
+  }));
+  cachedProducts = { items, expiresAt: now + 30_000 };
+  return items;
+}
+
 export async function POST(request: Request) {
   try {
     const { sessionId, pairKey, code, quantity, forceConfirm } =
@@ -170,13 +191,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const prodSnap = await getDocs(collection(db, "products"));
-    const products = prodSnap.docs.map((d) => ({
-      id: d.id,
-      name: String(d.data().name ?? ""),
-      slug: String(d.data().slug ?? ""),
-      variants: Array.isArray(d.data().variants) ? d.data().variants : [],
-    }));
+    const products = await getCachedScannerProducts();
 
     const match = findProductVariantByBarcode(products, trimmedCode);
     if (!match) {

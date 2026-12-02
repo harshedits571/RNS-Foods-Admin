@@ -3,6 +3,16 @@
 import { Suspense, useEffect, useRef, useState, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import {
+  arrayUnion,
+  collection,
+  doc,
+  getDocs,
+  onSnapshot,
+  updateDoc,
+} from "firebase/firestore";
+import { db } from "@/lib/firebase/config";
+import { findProductVariantByBarcode } from "@/lib/barcode";
+import {
   Camera,
   CheckCircle2,
   AlertCircle,
@@ -101,6 +111,25 @@ function ScannerContent() {
   const [pairStatus, setPairStatus] = useState<"pairing" | "paired" | "error">("pairing");
   const [pairError, setPairError] = useState("");
   const [mode, setMode] = useState<string>("billing");
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
+  const productsRef = useRef<
+    { id: string; name: string; slug: string; variants: any[] }[]
+  >([]);
+
+  useEffect(() => {
+    getDocs(collection(db, "products"))
+      .then((snap) => {
+        productsRef.current = snap.docs.map((d) => ({
+          id: d.id,
+          name: String(d.data().name ?? ""),
+          slug: String(d.data().slug ?? ""),
+          variants: Array.isArray(d.data().variants) ? d.data().variants : [],
+        }));
+      })
+      .catch(() => {});
+  }, []);
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState("");
@@ -185,22 +214,21 @@ function ScannerContent() {
         setPairError(err?.message || "Failed to pair with browser tab");
       });
 
-    // Keep mode & captureTarget synced live whenever desktop user switches tabs or advances variants
-    const modeTimer = setInterval(() => {
-      fetch(`/api/scanner/session?s=${encodeURIComponent(sessionId)}`, {
-        cache: "no-store",
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (data?.mode) setMode(data.mode);
-          if (data?.captureTarget !== undefined) {
-            setCaptureTarget(data.captureTarget);
-          }
-        })
-        .catch(() => {});
-    }, 900);
+    // Keep mode & captureTarget synced in real time via Firestore onSnapshot
+    const unsubSession = onSnapshot(
+      doc(db, "site_settings", `scanner_session_${sessionId}`),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (data?.mode) setMode(data.mode);
+        if (data?.capture_target !== undefined) {
+          setCaptureTarget(data.capture_target || null);
+        }
+      },
+      () => {}
+    );
 
-    return () => clearInterval(modeTimer);
+    return () => unsubSession();
   }, [sessionId, pairKey]);
 
   const sendCode = useCallback(
@@ -217,6 +245,106 @@ function ScannerContent() {
         return;
       }
       lastScanRef.current = { code, at: now };
+
+      const activeMode = modeRef.current;
+      const scanQty = Math.max(1, Number(overrideQty ?? qtyRef.current) || 1);
+
+      // Fast direct-to-Firestore path for billing, stock_in, and capture (0 serverless lag!)
+      if (
+        activeMode === "capture" ||
+        ((activeMode === "billing" || activeMode === "stock_in") &&
+          productsRef.current.length > 0)
+      ) {
+        const eventId = `evt_${Date.now().toString(36)}_${Math.random()
+          .toString(36)
+          .slice(2, 6)}`;
+
+        if (activeMode === "capture") {
+          playBeep();
+          if (navigator.vibrate) navigator.vibrate(60);
+          const eventPayload = {
+            id: eventId,
+            code,
+            product_id: "",
+            product_name: "Captured Barcode",
+            weight_label: "",
+            price: 0,
+            stock_quantity: 0,
+            variant_index: 0,
+            quantity: 1,
+            mode: "capture",
+            created_at: new Date().toISOString(),
+          };
+          speakText("Barcode captured", voiceRef.current);
+          setLastFeedback({ ok: true, text: `Captured Barcode: ${code}` });
+          setLogs((prev) => [
+            {
+              id: eventId,
+              name: "Captured Barcode",
+              weight: "SKU",
+              price: 0,
+              quantity: 1,
+              code,
+              time: new Date().toLocaleTimeString(),
+            },
+            ...prev.slice(0, 14),
+          ]);
+          try {
+            await updateDoc(
+              doc(db, "site_settings", `scanner_session_${sessionId}`),
+              { events: arrayUnion(eventPayload) }
+            );
+            return;
+          } catch {
+            // Fall through to API fallback
+          }
+        } else {
+          const match = findProductVariantByBarcode(productsRef.current, code);
+          if (match) {
+            playBeep();
+            if (navigator.vibrate) navigator.vibrate(60);
+            const eventPayload = {
+              id: eventId,
+              code: match.barcode,
+              product_id: match.product.id,
+              product_name: match.product.name,
+              weight_label: match.variant.weight_label,
+              price: Number(match.variant.price) || 0,
+              stock_quantity: Number(match.variant.stock_quantity) || 0,
+              variant_index: match.variantIndex,
+              quantity: scanQty,
+              mode: activeMode,
+              created_at: new Date().toISOString(),
+            };
+            speakText(match.product.name, voiceRef.current);
+            setLastFeedback({
+              ok: true,
+              text: `Sent: ${match.product.name} (${match.variant.weight_label}) × ${scanQty}`,
+            });
+            setLogs((prev) => [
+              {
+                id: eventId,
+                name: match.product.name,
+                weight: match.variant.weight_label || "SKU",
+                price: eventPayload.price,
+                quantity: scanQty,
+                code: match.barcode,
+                time: new Date().toLocaleTimeString(),
+              },
+              ...prev.slice(0, 14),
+            ]);
+            try {
+              await updateDoc(
+                doc(db, "site_settings", `scanner_session_${sessionId}`),
+                { events: arrayUnion(eventPayload) }
+              );
+              return;
+            } catch {
+              // Fall through to API fallback
+            }
+          }
+        }
+      }
 
       setSending(true);
       try {
@@ -352,12 +480,15 @@ function ScannerContent() {
       if (scannerRef.current) {
         await stopCamera();
       }
-      const qr = new Html5Qrcode("rnr-phone-scanner-reader");
+      const qr = new Html5Qrcode("rnr-phone-scanner-reader", {
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        verbose: false,
+      });
       scannerRef.current = qr;
       await qr.start(
         { facingMode: "environment" },
         {
-          fps: 10,
+          fps: 15,
           qrbox: { width: 240, height: 180 },
         },
         (decodedText: string) => {

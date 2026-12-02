@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import QRCode from "qrcode";
+import { doc, onSnapshot } from "firebase/firestore";
+import { db } from "@/lib/firebase/config";
 import {
   QrCode,
   Smartphone,
@@ -246,7 +248,8 @@ export default function PhoneScannerPanel({
     }
 
     let cancelled = false;
-    let firstPoll = true;
+    let firstSnap = true;
+    let unsubSnapshot: (() => void) | null = null;
 
     fetch("/api/scanner/session", {
       method: "POST",
@@ -262,86 +265,70 @@ export default function PhoneScannerPanel({
     })
       .then(() => {
         if (cancelled) return;
-        return fetch(
-          `/api/scanner/session?s=${encodeURIComponent(sessionId)}`,
-          { cache: "no-store" }
-        )
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data) => {
-            if (!data || cancelled) return;
-            if (data.paired) {
+        unsubSnapshot = onSnapshot(
+          doc(db, "site_settings", `scanner_session_${sessionId}`),
+          (snap) => {
+            if (cancelled || !snap.exists()) return;
+            const data = snap.data();
+            if (data?.paired) {
               setPaired(true);
-              setShowQr(false);
+              if (firstSnap) setShowQr(false);
             }
-            if (Array.isArray(data.events)) {
-              for (const ev of data.events) {
-                seenEventsRef.current.add(ev.id);
+            const events = Array.isArray(data?.events) ? data.events : [];
+            if (firstSnap) {
+              firstSnap = false;
+              for (const ev of events) {
+                if (ev?.id) seenEventsRef.current.add(ev.id);
+              }
+              return;
+            }
+            for (const ev of events) {
+              if (!ev?.id || seenEventsRef.current.has(ev.id)) continue;
+              seenEventsRef.current.add(ev.id);
+              const eventItem: ScannedItemEvent = {
+                id: ev.id,
+                code: String(ev.code || ""),
+                product_id: String(ev.product_id || ""),
+                product_name: String(ev.product_name || ""),
+                weight_label: String(ev.weight_label || ""),
+                price: Number(ev.price) || 0,
+                stock_quantity: Number(ev.stock_quantity) || 0,
+                variant_index: Number(ev.variant_index) || 0,
+                quantity: Math.max(1, Number(ev.quantity) || 1),
+                mode:
+                  ev.mode === "stock_in"
+                    ? "stock_in"
+                    : ev.mode === "capture"
+                    ? "capture"
+                    : ev.mode === "pack_verify"
+                    ? "pack_verify"
+                    : ev.mode === "box_dispatch"
+                    ? "box_dispatch"
+                    : "billing",
+                verify_status: ev.verify_status,
+                message: ev.message,
+                created_at: String(ev.created_at || ""),
+              };
+              if (eventItem.mode === "capture") {
+                setLastScannedName(eventItem.code);
+                onCaptureCodeRef.current?.(eventItem.code);
+              } else {
+                setLastScannedName(
+                  eventItem.message ||
+                    `${eventItem.product_name} (${eventItem.weight_label}) × ${eventItem.quantity}`
+                );
+                onScanItemRef.current?.(eventItem);
               }
             }
-            firstPoll = false;
-          });
+          },
+          () => {}
+        );
       })
       .catch(() => {});
 
-    const poll = async () => {
-      if (cancelled || firstPoll) return;
-      try {
-        const res = await fetch(
-          `/api/scanner/session?s=${encodeURIComponent(sessionId)}`,
-          { cache: "no-store" }
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data.paired) setPaired(true);
-        if (Array.isArray(data.events)) {
-          for (const ev of data.events) {
-            if (seenEventsRef.current.has(ev.id)) continue;
-            seenEventsRef.current.add(ev.id);
-            const eventItem: ScannedItemEvent = {
-              id: ev.id,
-              code: String(ev.code || ""),
-              product_id: String(ev.product_id || ""),
-              product_name: String(ev.product_name || ""),
-              weight_label: String(ev.weight_label || ""),
-              price: Number(ev.price) || 0,
-              stock_quantity: Number(ev.stock_quantity) || 0,
-              variant_index: Number(ev.variant_index) || 0,
-              quantity: Math.max(1, Number(ev.quantity) || 1),
-              mode:
-                ev.mode === "stock_in"
-                  ? "stock_in"
-                  : ev.mode === "capture"
-                  ? "capture"
-                  : ev.mode === "pack_verify"
-                  ? "pack_verify"
-                  : ev.mode === "box_dispatch"
-                  ? "box_dispatch"
-                  : "billing",
-              verify_status: ev.verify_status,
-              message: ev.message,
-              created_at: String(ev.created_at || ""),
-            };
-            if (eventItem.mode === "capture") {
-              setLastScannedName(eventItem.code);
-              onCaptureCodeRef.current?.(eventItem.code);
-            } else {
-              setLastScannedName(
-                eventItem.message ||
-                  `${eventItem.product_name} (${eventItem.weight_label}) × ${eventItem.quantity}`
-              );
-              onScanItemRef.current?.(eventItem);
-            }
-          }
-        }
-      } catch {
-        // ignore transient poll errors
-      }
-    };
-
-    const timer = setInterval(poll, 800);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (unsubSnapshot) unsubSnapshot();
     };
   }, [open, isMobile, mode, activeOrderId]);
 
