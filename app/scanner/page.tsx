@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 
 const RETRY_QUEUE_KEY = "rnr_scanner_retry_queue_v1";
+const SAVED_PAIR_KEY = "rnr_mobile_scanner_pair_v1";
 
 type QueuedScan = {
   id: string;
@@ -105,8 +106,41 @@ function playErrorBeep() {
 
 function ScannerContent() {
   const params = useSearchParams();
-  const sessionId = params.get("s") || "";
-  const pairKey = params.get("k") || "";
+  const urlSessionId = params.get("s") || "";
+  const urlPairKey = params.get("k") || "";
+
+  const [sessionId, setSessionId] = useState(urlSessionId);
+  const [pairKey, setPairKey] = useState(urlPairKey);
+  const [pairingCamActive, setPairingCamActive] = useState(false);
+  const pairingScannerRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (urlSessionId && urlPairKey) {
+      setSessionId(urlSessionId);
+      setPairKey(urlPairKey);
+      try {
+        localStorage.setItem(
+          SAVED_PAIR_KEY,
+          JSON.stringify({ sessionId: urlSessionId, pairKey: urlPairKey })
+        );
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(SAVED_PAIR_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.sessionId && parsed?.pairKey) {
+          setSessionId(String(parsed.sessionId));
+          setPairKey(String(parsed.pairKey));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [urlSessionId, urlPairKey]);
 
   const [pairStatus, setPairStatus] = useState<"pairing" | "paired" | "error">("pairing");
   const [pairError, setPairError] = useState("");
@@ -193,9 +227,11 @@ function ScannerContent() {
   useEffect(() => {
     if (!sessionId || !pairKey) {
       setPairStatus("error");
-      setPairError("Invalid pairing link. Please scan the QR code from your desktop browser again.");
+      setPairError("Not paired yet. Tap below to scan the QR code on your desktop Admin screen.");
       return;
     }
+    setPairStatus("pairing");
+    setPairError("");
 
     fetch("/api/scanner/pair", {
       method: "POST",
@@ -228,7 +264,8 @@ function ScannerContent() {
       () => {}
     );
 
-    return () => unsubSession();
+  
+  return () => unsubSession();
   }, [sessionId, pairKey]);
 
   const sendCode = useCallback(
@@ -319,7 +356,7 @@ function ScannerContent() {
             speakText(match.product.name, voiceRef.current);
             setLastFeedback({
               ok: true,
-              text: `Sent: ${match.product.name} (${match.variant.weight_label}) × ${scanQty}`,
+              text: `Sent: ${match.product.name} (${match.variant.weight_label}) Ã— ${scanQty}`,
             });
             setLogs((prev) => [
               {
@@ -390,7 +427,7 @@ function ScannerContent() {
           });
           setLastFeedback({
             ok: true,
-            text: `Order needs ${data.remaining} pcs of ${data.item.product_name} — tap Confirm below`,
+            text: `Order needs ${data.remaining} pcs of ${data.item.product_name} â€” tap Confirm below`,
           });
           speakText(
             `${data.remaining} pieces of ${data.item.product_name}`,
@@ -418,7 +455,7 @@ function ScannerContent() {
               ? `Captured Barcode: ${item.code}`
               : item.mode === "pack_verify" || item.mode === "box_dispatch"
               ? item.message || `Verified: ${item.product_name}`
-              : `Sent: ${item.product_name} (${item.weight_label}) × ${item.quantity}`,
+              : `Sent: ${item.product_name} (${item.weight_label}) Ã— ${item.quantity}`,
         });
         setLogs((prev) => [
           {
@@ -442,7 +479,7 @@ function ScannerContent() {
         setRetryQueue((prev) => [...prev, queued]);
         setLastFeedback({
           ok: false,
-          text: `Wi-Fi offline — queued ${code} to auto-retry`,
+          text: `Wi-Fi offline â€” queued ${code} to auto-retry`,
         });
       } finally {
         setSending(false);
@@ -529,7 +566,8 @@ function ScannerContent() {
   );
 
   useEffect(() => {
-    return () => {
+  
+  return () => {
       if (scannerRef.current) {
         scannerRef.current.stop().catch(() => {});
       }
@@ -568,12 +606,77 @@ function ScannerContent() {
 
     const timer = setInterval(flush, 3000);
     window.addEventListener("online", flush);
-    return () => {
+  
+  return () => {
       clearInterval(timer);
       window.removeEventListener("online", flush);
     };
   }, [retryQueue, sessionId, pairKey]);
 
+
+  const startPairingCamera = useCallback(async () => {
+    setPairError("");
+    try {
+      const { Html5Qrcode } = await import("html5-qrcode");
+      if (pairingScannerRef.current) {
+        await pairingScannerRef.current.stop().catch(() => {});
+      }
+      const qr = new Html5Qrcode("rnr-pair-qr-reader", {
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        verbose: false,
+      });
+      pairingScannerRef.current = qr;
+      setPairingCamActive(true);
+      await qr.start(
+        { facingMode: "environment" },
+        { fps: 15, qrbox: { width: 240, height: 240 } },
+        (decodedText: string) => {
+          try {
+            const u = new URL(decodedText);
+            const s = u.searchParams.get("s") || "";
+            const k = u.searchParams.get("k") || "";
+            if (s && k) {
+              qr.stop().catch(() => {});
+              setPairingCamActive(false);
+              setSessionId(s);
+              setPairKey(k);
+              try {
+                localStorage.setItem(
+                  SAVED_PAIR_KEY,
+                  JSON.stringify({ sessionId: s, pairKey: k })
+                );
+              } catch {
+                // ignore
+              }
+              playBeep();
+            }
+          } catch {
+            // not a valid pairing URL
+          }
+        },
+        () => {}
+      );
+    } catch (err: any) {
+      setPairingCamActive(false);
+      setPairError(err?.message || "Camera permission needed to scan desktop QR.");
+    }
+  }, []);
+
+  const handleResetPairing = useCallback(() => {
+    try {
+      localStorage.removeItem(SAVED_PAIR_KEY);
+    } catch {
+      // ignore
+    }
+    if (scannerRef.current) {
+      scannerRef.current.stop().catch(() => {});
+      setCameraActive(false);
+    }
+    setSessionId("");
+    setPairKey("");
+    setPairStatus("error");
+    setPairError("Scan the QR code on your desktop Admin screen to pair.");
+  }, []);
   return (
     <div className="min-h-screen bg-[#111111] text-white px-4 py-5 flex flex-col max-w-md mx-auto">
       {/* Header */}
@@ -622,9 +725,18 @@ function ScannerContent() {
           </button>
 
           {pairStatus === "paired" && (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold border border-emerald-500/30">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Paired
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold border border-emerald-500/30">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Paired
+            </span>
+            <button
+              type="button"
+              onClick={handleResetPairing}
+              className="px-2 py-1 rounded-lg bg-neutral-900 border border-neutral-800 text-[10px] font-semibold text-neutral-300 hover:text-white"
+            >
+              Switch PC
+            </button>
+          </div>
         )}
         {pairStatus === "pairing" && (
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 text-neutral-300 text-[11px]">
@@ -644,9 +756,27 @@ function ScannerContent() {
       )}
 
       {pairStatus === "error" ? (
-        <div className="bg-red-500/15 border border-red-500/30 rounded-2xl p-5 text-center my-6">
-          <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
-          <p className="text-sm font-semibold text-red-200">{pairError}</p>
+        <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 text-center my-6 space-y-4">
+          <QrCode className="w-10 h-10 text-white mx-auto" />
+          <div>
+            <h2 className="text-base font-bold text-white">Pair with Desktop Admin</h2>
+            <p className="text-xs text-neutral-400 mt-1">{pairError}</p>
+          </div>
+          <div
+            id="rnr-pair-qr-reader"
+            className={`w-full rounded-xl overflow-hidden bg-black ${
+              pairingCamActive ? "min-h-[240px]" : "hidden"
+            }`}
+          />
+          {!pairingCamActive && (
+            <button
+              type="button"
+              onClick={startPairingCamera}
+              className="w-full py-3 rounded-xl bg-white text-[#111111] font-bold text-sm flex items-center justify-center gap-2"
+            >
+              <Camera className="w-4 h-4" /> Scan Desktop QR to Pair
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -878,11 +1008,11 @@ function ScannerContent() {
                         </span>
                       </p>
                       <p className="text-[10px] font-mono text-neutral-500">
-                        {l.code} • {l.time}
+                        {l.code} â€¢ {l.time}
                       </p>
                     </div>
                     <span className="text-xs font-bold text-emerald-400">
-                      × {l.quantity}
+                      Ã— {l.quantity}
                     </span>
                   </div>
                 ))}
@@ -896,6 +1026,7 @@ function ScannerContent() {
 }
 
 export default function ScannerPage() {
+
   return (
     <Suspense
       fallback={
