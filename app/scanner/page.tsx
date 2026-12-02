@@ -1,0 +1,779 @@
+"use client";
+
+import { Suspense, useEffect, useRef, useState, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  Camera,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  QrCode,
+  Send,
+  StopCircle,
+  Minus,
+  Plus,
+  Volume2,
+  VolumeX,
+  WifiOff,
+} from "lucide-react";
+
+const RETRY_QUEUE_KEY = "rnr_scanner_retry_queue_v1";
+
+type QueuedScan = {
+  id: string;
+  code: string;
+  quantity: number;
+  forceConfirm: boolean;
+};
+
+function speakText(text: string, enabled: boolean) {
+  if (!enabled || typeof window === "undefined" || !("speechSynthesis" in window)) {
+    return;
+  }
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.1;
+    utter.pitch = 1.0;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // ignore speech errors
+  }
+}
+
+type ScanLog = {
+  id: string;
+  name: string;
+  weight: string;
+  price: number;
+  quantity: number;
+  code: string;
+  time: string;
+};
+
+function playBeep() {
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(1046, ctx.currentTime);
+    gain.gain.setValueAtTime(0.15, ctx.currentTime);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.12);
+  } catch {
+    // ignore audio errors
+  }
+}
+
+function playErrorBeep() {
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    [0, 0.18].forEach((offset) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(280, ctx.currentTime + offset);
+      gain.gain.setValueAtTime(0.22, ctx.currentTime + offset);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + offset);
+      osc.stop(ctx.currentTime + offset + 0.14);
+    });
+  } catch {
+    // ignore audio errors
+  }
+}
+
+function ScannerContent() {
+  const params = useSearchParams();
+  const sessionId = params.get("s") || "";
+  const pairKey = params.get("k") || "";
+
+  const [pairStatus, setPairStatus] = useState<"pairing" | "paired" | "error">("pairing");
+  const [pairError, setPairError] = useState("");
+  const [mode, setMode] = useState<string>("billing");
+
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const [isSecure, setIsSecure] = useState(true);
+
+  useEffect(() => {
+    setIsSecure(Boolean(window.isSecureContext));
+  }, []);
+  const [qty, setQty] = useState(1);
+  const [manualCode, setManualCode] = useState("");
+  const [sending, setSending] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [retryQueue, setRetryQueue] = useState<QueuedScan[]>([]);
+  const [captureTarget, setCaptureTarget] = useState<{
+    productName: string;
+    currentLabel: string;
+    nextLabel?: string;
+    currentIndex: number;
+    totalCount: number;
+  } | null>(null);
+  const [lastFeedback, setLastFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [logs, setLogs] = useState<ScanLog[]>([]);
+  const [pendingMultiQty, setPendingMultiQty] = useState<{
+    code: string;
+    name: string;
+    weight: string;
+    remaining: number;
+    required: number;
+    packed: number;
+    confirmQty: number;
+  } | null>(null);
+
+  const scannerRef = useRef<any>(null);
+  const lastScanRef = useRef<{ code: string; at: number }>({ code: "", at: 0 });
+  const qtyRef = useRef(qty);
+  qtyRef.current = qty;
+  const voiceRef = useRef(voiceEnabled);
+  voiceRef.current = voiceEnabled;
+
+  // Load persisted offline retry queue
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(RETRY_QUEUE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setRetryQueue(parsed);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RETRY_QUEUE_KEY, JSON.stringify(retryQueue));
+    } catch {
+      // ignore
+    }
+  }, [retryQueue]);
+
+  useEffect(() => {
+    if (!sessionId || !pairKey) {
+      setPairStatus("error");
+      setPairError("Invalid pairing link. Please scan the QR code from your desktop browser again.");
+      return;
+    }
+
+    fetch("/api/scanner/pair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ sessionId, pairKey }),
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Pairing failed");
+        setMode(data.mode || "billing");
+        setPairStatus("paired");
+      })
+      .catch((err: any) => {
+        setPairStatus("error");
+        setPairError(err?.message || "Failed to pair with browser tab");
+      });
+
+    // Keep mode & captureTarget synced live whenever desktop user switches tabs or advances variants
+    const modeTimer = setInterval(() => {
+      fetch(`/api/scanner/session?s=${encodeURIComponent(sessionId)}`, {
+        cache: "no-store",
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.mode) setMode(data.mode);
+          if (data?.captureTarget !== undefined) {
+            setCaptureTarget(data.captureTarget);
+          }
+        })
+        .catch(() => {});
+    }, 900);
+
+    return () => clearInterval(modeTimer);
+  }, [sessionId, pairKey]);
+
+  const sendCode = useCallback(
+    async (rawCode: string, overrideQty?: number, forceConfirm = false) => {
+      const code = rawCode.trim();
+      if (!code || !sessionId || !pairKey) return;
+
+      const now = Date.now();
+      if (
+        !forceConfirm &&
+        lastScanRef.current.code === code &&
+        now - lastScanRef.current.at < 1800
+      ) {
+        return;
+      }
+      lastScanRef.current = { code, at: now };
+
+      setSending(true);
+      try {
+        const res = await fetch("/api/scanner/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId,
+            pairKey,
+            code,
+            quantity: overrideQty ?? qtyRef.current,
+            forceConfirm,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          playErrorBeep();
+          if (navigator.vibrate) navigator.vibrate([180, 80, 180]);
+          const errMsg = data.error || `Not found: ${code}`;
+          setLastFeedback({ ok: false, text: errMsg });
+          speakText(
+            errMsg.toLowerCase().includes("wrong")
+              ? "Wrong item!"
+              : errMsg.toLowerCase().includes("already")
+              ? "Already packed!"
+              : "Not found",
+            voiceRef.current
+          );
+          return;
+        }
+
+        if (data.needsQtyConfirm && data.item) {
+          playBeep();
+          if (navigator.vibrate) navigator.vibrate(80);
+          setPendingMultiQty({
+            code: data.item.code,
+            name: data.item.product_name,
+            weight: data.item.weight_label,
+            remaining: Number(data.remaining) || 1,
+            required: Number(data.required) || 1,
+            packed: Number(data.packed) || 0,
+            confirmQty: Number(data.remaining) || 1,
+          });
+          setLastFeedback({
+            ok: true,
+            text: `Order needs ${data.remaining} pcs of ${data.item.product_name} — tap Confirm below`,
+          });
+          speakText(
+            `${data.remaining} pieces of ${data.item.product_name}`,
+            voiceRef.current
+          );
+          return;
+        }
+
+        setPendingMultiQty(null);
+        playBeep();
+        if (navigator.vibrate) navigator.vibrate(80);
+
+        const item = data.item;
+        const spokenMsg =
+          item.mode === "capture"
+            ? "Barcode captured"
+            : item.mode === "box_dispatch"
+            ? `Order ${item.code} ready for dispatch`
+            : `${item.product_name}`;
+        speakText(spokenMsg, voiceRef.current);
+        setLastFeedback({
+          ok: true,
+          text:
+            item.mode === "capture"
+              ? `Captured Barcode: ${item.code}`
+              : item.mode === "pack_verify" || item.mode === "box_dispatch"
+              ? item.message || `Verified: ${item.product_name}`
+              : `Sent: ${item.product_name} (${item.weight_label}) × ${item.quantity}`,
+        });
+        setLogs((prev) => [
+          {
+            id: data.eventId || String(Date.now()),
+            name: item.mode === "capture" ? "Captured Barcode" : item.product_name,
+            weight: item.weight_label || "SKU",
+            price: item.price,
+            quantity: item.quantity,
+            code: item.code,
+            time: new Date().toLocaleTimeString(),
+          },
+          ...prev.slice(0, 14),
+        ]);
+      } catch {
+        const queued: QueuedScan = {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          code,
+          quantity: overrideQty ?? qtyRef.current,
+          forceConfirm,
+        };
+        setRetryQueue((prev) => [...prev, queued]);
+        setLastFeedback({
+          ok: false,
+          text: `Wi-Fi offline — queued ${code} to auto-retry`,
+        });
+      } finally {
+        setSending(false);
+      }
+    },
+    [sessionId, pairKey]
+  );
+
+  const stopCamera = useCallback(async () => {
+    try {
+      if (scannerRef.current) {
+        await scannerRef.current.stop();
+        await scannerRef.current.clear();
+        scannerRef.current = null;
+      }
+    } catch {
+      // ignore
+    }
+    setCameraActive(false);
+  }, []);
+
+  const startCamera = useCallback(async () => {
+    setCameraError("");
+    if (
+      typeof window !== "undefined" &&
+      (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
+    ) {
+      setCameraError(
+        "Live camera requires HTTPS on mobile browsers. Use 'Scan via Camera Photo' below (works on HTTP) or open on your HTTPS site."
+      );
+      return;
+    }
+    try {
+      const { Html5Qrcode } = await import("html5-qrcode");
+      if (scannerRef.current) {
+        await stopCamera();
+      }
+      const qr = new Html5Qrcode("rnr-phone-scanner-reader");
+      scannerRef.current = qr;
+      await qr.start(
+        { facingMode: "environment" },
+        {
+          fps: 10,
+          qrbox: { width: 240, height: 180 },
+        },
+        (decodedText: string) => {
+          sendCode(decodedText);
+        },
+        () => {}
+      );
+      setCameraActive(true);
+    } catch (err: any) {
+      setCameraError(
+        err?.message ||
+          "Camera access denied or unavailable. Try 'Scan via Camera Photo' below."
+      );
+      setCameraActive(false);
+    }
+  }, [sendCode, stopCamera]);
+
+  const handlePhotoScan = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      setCameraError("");
+      try {
+        const { Html5Qrcode } = await import("html5-qrcode");
+        const qr = new Html5Qrcode("rnr-phone-scanner-photo-tmp");
+        const decoded = await qr.scanFile(file, false);
+        qr.clear();
+        await sendCode(decoded);
+      } catch {
+        setLastFeedback({
+          ok: false,
+          text: "Could not read a QR or barcode from that photo. Try a clearer close-up.",
+        });
+      }
+    },
+    [sendCode]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (scannerRef.current) {
+        scannerRef.current.stop().catch(() => {});
+      }
+    };
+  }, []);
+
+  // Auto-flush offline retry queue every 3s or when back online
+  useEffect(() => {
+    if (retryQueue.length === 0 || !sessionId || !pairKey) return;
+
+    const flush = async () => {
+      const next = retryQueue[0];
+      if (!next) return;
+      try {
+        const res = await fetch("/api/scanner/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId,
+            pairKey,
+            code: next.code,
+            quantity: next.quantity,
+            forceConfirm: next.forceConfirm,
+          }),
+        });
+        if (res.ok || res.status < 500) {
+          setRetryQueue((prev) => prev.filter((q) => q.id !== next.id));
+          if (res.ok) {
+            setLastFeedback({ ok: true, text: `Synced queued scan: ${next.code}` });
+          }
+        }
+      } catch {
+        // still offline, will retry
+      }
+    };
+
+    const timer = setInterval(flush, 3000);
+    window.addEventListener("online", flush);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", flush);
+    };
+  }, [retryQueue, sessionId, pairKey]);
+
+  return (
+    <div className="min-h-screen bg-[#111111] text-white px-4 py-5 flex flex-col max-w-md mx-auto">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-white text-[#111111] flex items-center justify-center">
+            <QrCode className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-sm font-bold tracking-wide uppercase">
+              RNRFoods Scanner
+            </h1>
+            <p className="text-[11px] text-neutral-400">
+              Mode:{" "}
+              <span className="text-white font-semibold uppercase">
+                {mode === "stock_in"
+                  ? "Stock-In"
+                  : mode === "capture"
+                  ? "Capture Barcode"
+                  : mode === "pack_verify"
+                  ? "Pack & Verify"
+                  : mode === "box_dispatch"
+                  ? "Box Dispatch"
+                  : "Billing"}
+              </span>
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setVoiceEnabled((v) => !v)}
+            className={`p-2 rounded-xl border text-xs ${
+              voiceEnabled
+                ? "bg-white/10 border-white/20 text-white"
+                : "bg-neutral-900 border-neutral-800 text-neutral-500"
+            }`}
+            title={voiceEnabled ? "Voice Readout On" : "Voice Readout Muted"}
+          >
+            {voiceEnabled ? (
+              <Volume2 className="w-4 h-4" />
+            ) : (
+              <VolumeX className="w-4 h-4" />
+            )}
+          </button>
+
+          {pairStatus === "paired" && (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold border border-emerald-500/30">
+            <CheckCircle2 className="w-3.5 h-3.5" /> Paired
+          </span>
+        )}
+        {pairStatus === "pairing" && (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 text-neutral-300 text-[11px]">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Pairing...
+          </span>
+        )}
+        </div>
+      </div>
+
+      {retryQueue.length > 0 && (
+        <div className="mb-3 px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs font-semibold flex items-center gap-2">
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>
+            Offline Queue: {retryQueue.length} scan(s) waiting to sync...
+          </span>
+        </div>
+      )}
+
+      {pairStatus === "error" ? (
+        <div className="bg-red-500/15 border border-red-500/30 rounded-2xl p-5 text-center my-6">
+          <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
+          <p className="text-sm font-semibold text-red-200">{pairError}</p>
+        </div>
+      ) : (
+        <>
+          {/* Camera Viewfinder */}
+          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-3 mb-4">
+            <div
+              id="rnr-phone-scanner-reader"
+              className="w-full rounded-xl overflow-hidden bg-black min-h-[220px] flex items-center justify-center"
+            />
+            <div id="rnr-phone-scanner-photo-tmp" className="hidden" />
+            {cameraError && (
+              <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 mt-2 text-center">
+                {cameraError}
+              </p>
+            )}
+            <div className="mt-3 flex flex-col gap-2">
+              {!cameraActive ? (
+                <button
+                  type="button"
+                  onClick={startCamera}
+                  className="w-full py-3 rounded-xl bg-white text-[#111111] font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.99]"
+                >
+                  <Camera className="w-4 h-4" /> Start Live Camera
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={stopCamera}
+                  className="w-full py-3 rounded-xl bg-red-600 text-white font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.99]"
+                >
+                  <StopCircle className="w-4 h-4" /> Stop Camera
+                </button>
+              )}
+              <label className="w-full py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-white font-semibold text-xs flex items-center justify-center gap-2 cursor-pointer text-center">
+                <Camera className="w-4 h-4" /> Scan via Camera Photo (Works on HTTP)
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handlePhotoScan}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Quantity & Feedback */}
+          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-4 mb-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+                Quantity per Scan
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setQty((q) => Math.max(1, q - 1))}
+                  className="w-8 h-8 rounded-lg bg-neutral-800 flex items-center justify-center"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <span className="w-8 text-center font-bold text-sm">{qty}</span>
+                <button
+                  type="button"
+                  onClick={() => setQty((q) => q + 1)}
+                  className="w-8 h-8 rounded-lg bg-neutral-800 flex items-center justify-center"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {pendingMultiQty && (
+              <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-xl p-3.5 space-y-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                    Multi-Quantity Item
+                  </p>
+                  <p className="text-sm font-bold text-white">
+                    {pendingMultiQty.name} ({pendingMultiQty.weight})
+                  </p>
+                  <p className="text-xs text-emerald-200">
+                    Order needs <strong>{pendingMultiQty.remaining}</strong> pcs (
+                    {pendingMultiQty.packed}/{pendingMultiQty.required} packed)
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() =>
+                    sendCode(pendingMultiQty.code, pendingMultiQty.remaining, true)
+                  }
+                  className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#111111] font-bold text-xs flex items-center justify-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-4 h-4" /> Confirm All{" "}
+                  {pendingMultiQty.remaining} pcs
+                </button>
+
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-emerald-500/20">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingMultiQty((p) =>
+                          p ? { ...p, confirmQty: Math.max(1, p.confirmQty - 1) } : p
+                        )
+                      }
+                      className="w-7 h-7 rounded-lg bg-neutral-800 flex items-center justify-center"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="w-8 text-center text-xs font-bold">
+                      {pendingMultiQty.confirmQty}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingMultiQty((p) =>
+                          p
+                            ? {
+                                ...p,
+                                confirmQty: Math.min(p.remaining, p.confirmQty + 1),
+                              }
+                            : p
+                        )
+                      }
+                      className="w-7 h-7 rounded-lg bg-neutral-800 flex items-center justify-center"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() =>
+                      sendCode(pendingMultiQty.code, pendingMultiQty.confirmQty, true)
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-white text-[#111111] text-[11px] font-bold"
+                  >
+                    Confirm {pendingMultiQty.confirmQty} pcs
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {lastFeedback && (
+              <div
+                className={`px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${
+                  lastFeedback.ok
+                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                    : "bg-red-500/15 text-red-300 border border-red-500/30"
+                }`}
+              >
+                {lastFeedback.ok ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{lastFeedback.text}</span>
+              </div>
+            )}
+
+            {/* Manual Code Fallback */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendCode(manualCode);
+                setManualCode("");
+              }}
+              className="flex gap-2 pt-1"
+            >
+              <input
+                value={manualCode}
+                onChange={(e) => setManualCode(e.target.value)}
+                placeholder="Or type barcode / SKU..."
+                className="flex-1 px-3 py-2 rounded-xl bg-neutral-800 border border-neutral-700 text-xs text-white placeholder:text-neutral-500 font-mono focus:outline-none focus:border-white"
+              />
+              <button
+                type="submit"
+                disabled={sending || !manualCode.trim()}
+                className="px-3.5 py-2 rounded-xl bg-white text-[#111111] text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" /> Send
+              </button>
+            </form>
+          </div>
+
+          {/* Capture Next Variant Banner */}
+          {mode === "capture" && captureTarget && (
+            <div className="bg-blue-500/15 border border-blue-500/40 rounded-2xl p-3.5 mb-4 space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-blue-300">
+                <span>Scan Variant {captureTarget.currentIndex + 1} of {captureTarget.totalCount}</span>
+                {captureTarget.productName && (
+                  <span className="truncate max-w-[160px]">{captureTarget.productName}</span>
+                )}
+              </div>
+              <p className="text-sm font-bold text-white">
+                Now Scan: <span className="text-blue-300">{captureTarget.currentLabel}</span>
+              </p>
+              <p className="text-xs text-neutral-300">
+                {captureTarget.nextLabel
+                  ? `Up Next: ${captureTarget.nextLabel}`
+                  : "Last variant in this product"}
+              </p>
+            </div>
+          )}
+
+          {/* Recent Scans */}
+          <div className="flex-1">
+            <h2 className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 mb-2">
+              Sent to Browser ({logs.length})
+            </h2>
+            {logs.length === 0 ? (
+              <p className="text-xs text-neutral-500 text-center py-6 border border-dashed border-neutral-800 rounded-2xl">
+                Scan any product QR or barcode to send it to your desktop tab.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {logs.map((l) => (
+                  <div
+                    key={l.id}
+                    className="flex items-center justify-between bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5"
+                  >
+                    <div>
+                      <p className="text-xs font-bold text-white">
+                        {l.name}{" "}
+                        <span className="text-neutral-400 font-normal">
+                          ({l.weight})
+                        </span>
+                      </p>
+                      <p className="text-[10px] font-mono text-neutral-500">
+                        {l.code} • {l.time}
+                      </p>
+                    </div>
+                    <span className="text-xs font-bold text-emerald-400">
+                      × {l.quantity}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function ScannerPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#111111] text-white flex items-center justify-center">
+          <Loader2 className="w-6 h-6 animate-spin" />
+        </div>
+      }
+    >
+      <ScannerContent />
+    </Suspense>
+  );
+}
