@@ -36,6 +36,8 @@ export type ScannedItemEvent = {
   variant_index: number;
   quantity: number;
   mode: "billing" | "stock_in" | "capture" | "pack_verify" | "box_dispatch";
+  batch_no?: string;
+  expiry_date?: string;
   verify_status?: "matched" | "wrong_item" | "overpacked" | "box_dispatched";
   message?: string;
   created_at: string;
@@ -306,6 +308,8 @@ export default function PhoneScannerPanel({
                     ? "box_dispatch"
                     : "billing",
                 verify_status: ev.verify_status,
+                batch_no: ev.batch_no,
+                expiry_date: ev.expiry_date,
                 message: ev.message,
                 created_at: String(ev.created_at || ""),
               };

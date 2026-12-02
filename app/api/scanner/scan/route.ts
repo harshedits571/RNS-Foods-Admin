@@ -340,6 +340,8 @@ export async function POST(request: Request) {
       variant_index: match.variantIndex,
       quantity: qty,
       mode: session.mode,
+      ...(match.batchNo ? { batch_no: match.batchNo } : {}),
+      ...(match.expiryDate ? { expiry_date: match.expiryDate } : {}),
       created_at: new Date().toISOString(),
     };
 

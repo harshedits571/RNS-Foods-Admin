@@ -27,6 +27,8 @@ export type ScanEvent = {
   variant_index: number;
   quantity: number;
   mode: ScanMode;
+  batch_no?: string;
+  expiry_date?: string;
   verify_status?: "matched" | "wrong_item" | "overpacked" | "box_dispatched";
   message?: string;
   created_at: string;

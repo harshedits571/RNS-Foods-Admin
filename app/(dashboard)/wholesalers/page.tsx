@@ -204,7 +204,8 @@ export default function WholesalersPage() {
     (
       product: CatalogProduct,
       variantIdx: number,
-      qtyToAdd = 1
+      qtyToAdd = 1,
+      batchOverride?: { batchNo?: string; expiryDate?: string }
     ) => {
       const variant = product.variants?.[variantIdx] || product.variants?.[0];
       const weight = variant?.weight_label || "1kg";
@@ -214,6 +215,9 @@ export default function WholesalersPage() {
           b.product_name.trim().toLowerCase() ===
           product.name.trim().toLowerCase()
       );
+      const batchNo = batchOverride?.batchNo || matchedBatch?.batch_no || "";
+      const expiryDate =
+        batchOverride?.expiryDate || matchedBatch?.expiry_date || "";
 
       setOrderLines((prev) => {
         const existingIdx = prev.findIndex(
@@ -230,6 +234,8 @@ export default function WholesalersPage() {
                   ...line,
                   product_id: product.id,
                   variant_index: variantIdx,
+                  batch_no: batchOverride?.batchNo || line.batch_no,
+                  expiry_date: batchOverride?.expiryDate || line.expiry_date,
                   quantity: String(
                     (parseInt(line.quantity || "1", 10) || 1) + qtyToAdd
                   ),
@@ -245,8 +251,8 @@ export default function WholesalersPage() {
           weight,
           quantity: String(qtyToAdd),
           rate,
-          batch_no: matchedBatch?.batch_no || "",
-          expiry_date: matchedBatch?.expiry_date || "",
+          batch_no: batchNo,
+          expiry_date: expiryDate,
         };
 
         if (prev.length === 1 && !prev[0].name.trim()) {
@@ -271,10 +277,11 @@ export default function WholesalersPage() {
         addProductVariantToOrder(
           matchedProd,
           typeof ev.variant_index === "number" ? ev.variant_index : 0,
-          ev.quantity || 1
+          ev.quantity || 1,
+          { batchNo: ev.batch_no, expiryDate: ev.expiry_date }
         );
         toast.success(
-          `Added ${matchedProd.name} (${ev.weight_label}) ×${ev.quantity || 1}`
+          `Added ${matchedProd.name} (${ev.weight_label}) ×${ev.quantity || 1}${ev.batch_no ? ` · Batch ${ev.batch_no}` : ""}`
         );
         return;
       }
@@ -284,7 +291,8 @@ export default function WholesalersPage() {
         addProductVariantToOrder(
           found.product as CatalogProduct,
           found.variantIndex,
-          ev.quantity || 1
+          ev.quantity || 1,
+          { batchNo: found.batchNo || ev.batch_no, expiryDate: found.expiryDate || ev.expiry_date }
         );
         toast.success(
           `Added ${found.product.name} (${found.variant.weight_label})`
@@ -307,7 +315,8 @@ export default function WholesalersPage() {
     addProductVariantToOrder(
       found.product as CatalogProduct,
       found.variantIndex,
-      1
+      1,
+      { batchNo: found.batchNo, expiryDate: found.expiryDate }
     );
     setBarcodeInput("");
     toast.success(`Added ${found.product.name} (${found.variant.weight_label})`);

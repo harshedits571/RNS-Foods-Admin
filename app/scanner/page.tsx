@@ -6,6 +6,7 @@ import {
   arrayUnion,
   collection,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   updateDoc,
@@ -25,6 +26,9 @@ import {
   Volume2,
   VolumeX,
   WifiOff,
+  Info,
+  Package,
+  Truck,
 } from "lucide-react";
 
 const RETRY_QUEUE_KEY = "rnr_scanner_retry_queue_v1";
@@ -147,6 +151,35 @@ function ScannerContent() {
   const [mode, setMode] = useState<string>("billing");
   const modeRef = useRef(mode);
   modeRef.current = mode;
+
+  const [lookupMode, setLookupMode] = useState(false);
+  const lookupModeRef = useRef(lookupMode);
+  lookupModeRef.current = lookupMode;
+  const [lookupResult, setLookupResult] = useState<
+    | {
+        kind: "product";
+        name: string;
+        weight: string;
+        price: number;
+        stock: number;
+        barcode: string;
+        batchNo?: string;
+        expiryDate?: string;
+      }
+    | {
+        kind: "order";
+        orderId: string;
+        source: "Online" | "Wholesale";
+        status: string;
+        customerName: string;
+        phone: string;
+        address: string;
+        totalAmount: number;
+        items: { name: string; weight?: string; quantity: number }[];
+      }
+    | { kind: "raw"; text: string }
+    | null
+  >(null);
 
   const productsRef = useRef<
     { id: string; name: string; slug: string; variants: any[] }[]
@@ -271,7 +304,142 @@ function ScannerContent() {
   const sendCode = useCallback(
     async (rawCode: string, overrideQty?: number, forceConfirm = false) => {
       const code = rawCode.trim();
-      if (!code || !sessionId || !pairKey) return;
+      if (!code) return;
+
+      // Standalone Lookup / Info Mode (works anywhere, even without PC pairing!)
+      if (lookupModeRef.current) {
+        const now = Date.now();
+        if (
+          lastScanRef.current.code === code &&
+          now - lastScanRef.current.at < 1500
+        ) {
+          return;
+        }
+        lastScanRef.current = { code, at: now };
+
+        // 1. Check if Shipping Box Label QR (/box/<id>, RNR-BOX:<id>, or JSON)
+        let boxOrderId: string | null = null;
+        if (code.startsWith("{")) {
+          try {
+            const p = JSON.parse(code);
+            if (p?.type === "RNR_BOX" && p?.orderId) boxOrderId = String(p.orderId);
+          } catch {
+            // ignore
+          }
+        } else if (code.includes("/box/")) {
+          boxOrderId = code.split("/box/").pop()?.split(/[?#]/)[0] || null;
+        } else if (code.toUpperCase().startsWith("RNR-BOX:")) {
+          boxOrderId = code.slice(8).trim() || null;
+        }
+
+        if (boxOrderId) {
+          playBeep();
+          if (navigator.vibrate) navigator.vibrate(60);
+          try {
+            const oSnap = await getDoc(doc(db, "orders", boxOrderId));
+            if (oSnap.exists()) {
+              const o = oSnap.data();
+              const addr =
+                typeof o.address === "string"
+                  ? o.address
+                  : [
+                      o.address?.street,
+                      o.address?.landmark,
+                      o.address?.city,
+                      o.address?.state,
+                      o.address?.pincode,
+                    ]
+                      .filter(Boolean)
+                      .join(", ");
+              setLookupResult({
+                kind: "order",
+                orderId: boxOrderId,
+                source: "Online",
+                status: String(o.status || "pending"),
+                customerName: String(o.customer_name || "Customer"),
+                phone: String(o.phone || o.customer_phone || ""),
+                address: addr,
+                totalAmount: Number(o.total_amount || 0),
+                items: Array.isArray(o.items) ? o.items : [],
+              });
+              setLastFeedback({ ok: true, text: `Box Info: #${boxOrderId.slice(-6).toUpperCase()}` });
+              return;
+            }
+            // Check wholesale_orders_v1
+            const wSnap = await getDoc(doc(db, "site_settings", "wholesale_orders_v1"));
+            const wList: any[] = Array.isArray(wSnap.data()?.items) ? wSnap.data()?.items : [];
+            const wo = wList.find((x) => x.id === boxOrderId);
+            if (wo) {
+              setLookupResult({
+                kind: "order",
+                orderId: boxOrderId,
+                source: "Wholesale",
+                status: String(wo.delivery_status || "pending"),
+                customerName: String(wo.shop_name || wo.wholesaler_name || "Wholesaler"),
+                phone: String(wo.phone || ""),
+                address: [wo.address, wo.city].filter(Boolean).join(", "),
+                totalAmount: Number(wo.total_amount || 0),
+                items: Array.isArray(wo.items) ? wo.items : [],
+              });
+              setLastFeedback({ ok: true, text: `Wholesale Box Info: ${wo.shop_name}` });
+              return;
+            }
+          } catch {
+            // fall through
+          }
+          setLookupResult({ kind: "raw", text: `Order/Box ID not found: ${boxOrderId}` });
+          return;
+        }
+
+        // 2. Check Product Barcode or Batch QR
+        const match = findProductVariantByBarcode(productsRef.current, code);
+        if (match) {
+          playBeep();
+          if (navigator.vibrate) navigator.vibrate(60);
+          let batchNo = match.batchNo;
+          let expiryDate = match.expiryDate;
+          if (!batchNo) {
+            try {
+              const bSnap = await getDoc(doc(db, "site_settings", "batches_v1"));
+              const bList: any[] = Array.isArray(bSnap.data()?.items) ? bSnap.data()?.items : [];
+              const foundBatch = bList.find(
+                (b) =>
+                  String(b.product_name || "").trim().toLowerCase() ===
+                  match.product.name.trim().toLowerCase()
+              );
+              if (foundBatch) {
+                batchNo = foundBatch.batch_no;
+                expiryDate = foundBatch.expiry_date;
+              }
+            } catch {
+              // ignore
+            }
+          }
+          setLookupResult({
+            kind: "product",
+            name: match.product.name,
+            weight: match.variant.weight_label,
+            price: Number(match.variant.price) || 0,
+            stock: Number(match.variant.stock_quantity) || 0,
+            barcode: match.barcode,
+            batchNo,
+            expiryDate,
+          });
+          setLastFeedback({
+            ok: true,
+            text: `${match.product.name} (${match.variant.weight_label})${batchNo ? ` · Batch: ${batchNo}` : ""}`,
+          });
+          return;
+        }
+
+        // 3. Raw fallback
+        playBeep();
+        setLookupResult({ kind: "raw", text: code });
+        setLastFeedback({ ok: true, text: `Scanned: ${code}` });
+        return;
+      }
+
+      if (!sessionId || !pairKey) return;
 
       const now = Date.now();
       if (
@@ -351,12 +519,14 @@ function ScannerContent() {
               variant_index: match.variantIndex,
               quantity: scanQty,
               mode: activeMode,
+              ...(match.batchNo ? { batch_no: match.batchNo } : {}),
+              ...(match.expiryDate ? { expiry_date: match.expiryDate } : {}),
               created_at: new Date().toISOString(),
             };
             speakText(match.product.name, voiceRef.current);
             setLastFeedback({
               ok: true,
-              text: `Sent: ${match.product.name} (${match.variant.weight_label}) Ã— ${scanQty}`,
+              text: `Sent: ${match.product.name} (${match.variant.weight_label}) × ${scanQty}${match.batchNo ? ` · Batch: ${match.batchNo}` : ""}${match.expiryDate ? ` · Exp: ${match.expiryDate}` : ""}`,
             });
             setLogs((prev) => [
               {
@@ -755,7 +925,36 @@ function ScannerContent() {
         </div>
       )}
 
-      {pairStatus === "error" ? (
+      {/* Mode Switcher: Synced to PC vs Standalone Lookup Info */}
+      <div className="grid grid-cols-2 gap-2 mb-3 bg-neutral-900 p-1 rounded-xl border border-neutral-800">
+        <button
+          type="button"
+          onClick={() => setLookupMode(false)}
+          className={`py-2 px-3 rounded-lg text-xs font-bold transition ${
+            !lookupMode
+              ? "bg-white text-[#111111]"
+              : "text-neutral-400 hover:text-white"
+          }`}
+        >
+          Sync to PC Admin
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setLookupMode(true);
+            setCameraError("");
+          }}
+          className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+            lookupMode
+              ? "bg-sky-400 text-[#111111]"
+              : "text-neutral-400 hover:text-white"
+          }`}
+        >
+          <Info className="w-3.5 h-3.5" /> Lookup Info Only
+        </button>
+      </div>
+
+      {!lookupMode && pairStatus === "error" ? (
         <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 text-center my-6 space-y-4">
           <QrCode className="w-10 h-10 text-white mx-auto" />
           <div>
@@ -950,6 +1149,109 @@ function ScannerContent() {
                     </button>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {lookupMode && lookupResult && (
+              <div className="mb-3 bg-neutral-900 border border-sky-500/40 rounded-2xl p-4 space-y-2.5">
+                {lookupResult.kind === "product" ? (
+                  <>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                          <Package className="w-3 h-3" /> Product Details
+                        </span>
+                        <h3 className="text-base font-bold text-white mt-0.5">
+                          {lookupResult.name}
+                        </h3>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-white text-[#111111] text-xs font-extrabold">
+                        ₹{lookupResult.price.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="bg-neutral-800/80 rounded-xl p-2">
+                        <div className="text-[10px] text-neutral-400">Weight</div>
+                        <div className="font-bold text-white">{lookupResult.weight}</div>
+                      </div>
+                      <div className="bg-neutral-800/80 rounded-xl p-2">
+                        <div className="text-[10px] text-neutral-400">Current Stock</div>
+                        <div className="font-bold text-emerald-400">{lookupResult.stock} pcs</div>
+                      </div>
+                      {lookupResult.batchNo && (
+                        <div className="bg-neutral-800/80 rounded-xl p-2">
+                          <div className="text-[10px] text-neutral-400">Batch No</div>
+                          <div className="font-bold font-mono text-amber-300">{lookupResult.batchNo}</div>
+                        </div>
+                      )}
+                      {lookupResult.expiryDate && (
+                        <div className="bg-neutral-800/80 rounded-xl p-2">
+                          <div className="text-[10px] text-neutral-400">Expiry Date</div>
+                          <div className="font-bold text-white">{lookupResult.expiryDate}</div>
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-mono text-neutral-400">
+                      SKU: {lookupResult.barcode}
+                    </div>
+                  </>
+                ) : lookupResult.kind === "order" ? (
+                  <>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                          <Truck className="w-3 h-3" /> {lookupResult.source} Shipping Box
+                        </span>
+                        <h3 className="text-base font-bold text-white mt-0.5">
+                          {lookupResult.customerName}
+                        </h3>
+                        <p className="text-[11px] text-neutral-400">
+                          Order #{lookupResult.orderId.slice(-6).toUpperCase()} · Status:{" "}
+                          <strong className="text-emerald-300 uppercase">
+                            {lookupResult.status.replace(/_/g, " ")}
+                          </strong>
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-white text-[#111111] text-xs font-extrabold">
+                        ₹{lookupResult.totalAmount.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                    {lookupResult.phone && (
+                      <a
+                        href={`tel:${lookupResult.phone}`}
+                        className="inline-block text-xs font-semibold text-sky-300 underline"
+                      >
+                        Ph: {lookupResult.phone}
+                      </a>
+                    )}
+                    {lookupResult.address && (
+                      <p className="text-xs text-neutral-300 bg-neutral-800/70 rounded-xl p-2">
+                        {lookupResult.address}
+                      </p>
+                    )}
+                    {lookupResult.items.length > 0 && (
+                      <div className="border-t border-neutral-800 pt-2 space-y-1 text-xs">
+                        {lookupResult.items.map((it, i) => (
+                          <div key={i} className="flex justify-between text-neutral-200">
+                            <span>
+                              {it.name} {it.weight ? `(${it.weight})` : ""}
+                            </span>
+                            <span className="font-bold">× {it.quantity}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                      Scanned Data
+                    </div>
+                    <p className="text-xs font-mono text-white break-all mt-1">
+                      {lookupResult.text}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 

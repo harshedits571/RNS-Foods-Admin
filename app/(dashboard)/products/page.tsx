@@ -13,10 +13,13 @@ import PhoneScannerPanel, {
   type ScannedItemEvent,
 } from "@/components/admin/PhoneScannerPanel";
 import {
+  DEFAULT_STICKER_CONFIG,
+  STICKER_PRESETS,
   findProductVariantByBarcode,
   getEffectiveVariantBarcode,
   openPrintableBarcodeLabels,
   type BarcodeLabelItem,
+  type StickerLayoutConfig,
 } from "@/lib/barcode";
 
 type Product = {
@@ -174,25 +177,56 @@ export default function ProductsPage() {
     }
   };
 
+  const [showQrModal, setShowQrModal] = useState(false);
+  const [qrConfig, setQrConfig] = useState<StickerLayoutConfig>(
+    DEFAULT_STICKER_CONFIG
+  );
+  const [qrBatches, setQrBatches] = useState<
+    { id: string; product_name: string; batch_no: string; expiry_date: string }[]
+  >([]);
+  const [qrRows, setQrRows] = useState<
+    (BarcodeLabelItem & { selected: boolean; copies: number })[]
+  >([]);
+
   const handlePrintAllLabels = async () => {
-    const labelItems: BarcodeLabelItem[] = [];
+    const rows: (BarcodeLabelItem & { selected: boolean; copies: number })[] = [];
     for (const p of products) {
       const variants = Array.isArray(p.variants) ? p.variants : [];
       for (const v of variants) {
-        labelItems.push({
+        rows.push({
           productId: p.id,
           productName: p.name,
           weightLabel: v.weight_label,
           price: Number(v.price) || 0,
           barcode: getEffectiveVariantBarcode(p, v),
+          batchNo: "",
+          expiryDate: "",
+          selected: true,
+          copies: 1,
         });
       }
     }
-    if (labelItems.length === 0) {
+    if (rows.length === 0) {
       toast.error("No product variants found to print");
       return;
     }
-    await openPrintableBarcodeLabels(labelItems);
+    setQrRows(rows);
+    setShowQrModal(true);
+    fetch("/api/admin/batches")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => {
+        if (Array.isArray(d)) setQrBatches(d);
+      })
+      .catch(() => {});
+  };
+
+  const handleGenerateQrSheet = async () => {
+    const selected = qrRows.filter((r) => r.selected && r.copies > 0);
+    if (selected.length === 0) {
+      toast.error("Select at least one product variant to print");
+      return;
+    }
+    await openPrintableBarcodeLabels(selected, qrConfig);
   };
 
   const loadCategories = useCallback(async () => {
@@ -593,6 +627,435 @@ export default function ProductsPage() {
           </div>
         )}
       </div>
+
+      {/* QR Sticker Sheet Customizer Modal */}
+      {showQrModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 space-y-5 shadow-xl my-8">
+            <div className="flex items-center justify-between pb-3 border-b border-[#F0F0F0]">
+              <div>
+                <h2 className="text-base font-bold text-[#111111]">
+                  Customize &amp; Print QR Sticker Sheet
+                </h2>
+                <p className="text-xs text-[#707072]">
+                  Choose your sticker paper pack (65, 48, 24, or custom), QR-only or compact batch info, and copies per product.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQrModal(false)}
+                className="p-1 text-[#707072] hover:text-[#111111]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Sheet Presets */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {(
+                [
+                  { key: "65", title: "65 Labels / Sheet", sub: "5 × 13 (38×21mm)" },
+                  { key: "48", title: "48 Labels / Sheet", sub: "4 × 12 (48×22mm)" },
+                  { key: "24", title: "24 Labels / Sheet", sub: "3 × 8 (64×34mm)" },
+                  { key: "custom", title: "Custom Layout", sub: "Any cols & size" },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => {
+                    if (p.key === "custom") {
+                      setQrConfig((c) => ({ ...c, preset: "custom" }));
+                    } else {
+                      setQrConfig((c) => ({
+                        ...c,
+                        ...STICKER_PRESETS[p.key],
+                      }));
+                    }
+                  }}
+                  className={`p-3 rounded-xl border text-left transition ${
+                    qrConfig.preset === p.key
+                      ? "bg-[#111111] text-white border-[#111111]"
+                      : "bg-[#F9F9F9] border-[#E5E5E5] text-[#111111]"
+                  }`}
+                >
+                  <div className="text-xs font-bold">{p.title}</div>
+                  <div className="text-[10px] opacity-75 mt-0.5">{p.sub}</div>
+                </button>
+              ))}
+            </div>
+
+            {/* Grid & Dimensions */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 bg-[#F9F9F9] p-3 rounded-xl border border-[#EAEAEA]">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  Columns
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={qrConfig.columns}
+                  onChange={(e) =>
+                    setQrConfig({
+                      ...qrConfig,
+                      preset: "custom",
+                      columns: Math.max(1, Number(e.target.value) || 1),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  Rows
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={25}
+                  value={qrConfig.rows}
+                  onChange={(e) =>
+                    setQrConfig({
+                      ...qrConfig,
+                      preset: "custom",
+                      rows: Math.max(1, Number(e.target.value) || 1),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  Height (mm)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={10}
+                  value={qrConfig.labelHeightMm}
+                  onChange={(e) =>
+                    setQrConfig({
+                      ...qrConfig,
+                      preset: "custom",
+                      labelHeightMm: Math.max(10, Number(e.target.value) || 20),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  QR Size (px)
+                </label>
+                <input
+                  type="number"
+                  min={28}
+                  max={140}
+                  value={qrConfig.qrSizePx}
+                  onChange={(e) =>
+                    setQrConfig({
+                      ...qrConfig,
+                      qrSizePx: Math.max(28, Number(e.target.value) || 54),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  Top Pad (mm)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  value={qrConfig.pageMarginTopMm}
+                  onChange={(e) =>
+                    setQrConfig({
+                      ...qrConfig,
+                      pageMarginTopMm: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  Side Pad (mm)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  value={qrConfig.pageMarginLeftMm}
+                  onChange={(e) =>
+                    setQrConfig({
+                      ...qrConfig,
+                      pageMarginLeftMm: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  Col Gap (mm)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  value={qrConfig.colGapMm}
+                  onChange={(e) =>
+                    setQrConfig({
+                      ...qrConfig,
+                      colGapMm: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Display Options */}
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <div className="flex rounded-xl border border-[#E5E5E5] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQrConfig({ ...qrConfig, displayMode: "qr_with_info" })
+                  }
+                  className={`px-3 py-1.5 font-semibold ${
+                    qrConfig.displayMode === "qr_with_info"
+                      ? "bg-[#111111] text-white"
+                      : "bg-white text-[#555]"
+                  }`}
+                >
+                  QR + Info on Right
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQrConfig({ ...qrConfig, displayMode: "qr_only" })
+                  }
+                  className={`px-3 py-1.5 font-semibold ${
+                    qrConfig.displayMode === "qr_only"
+                      ? "bg-[#111111] text-white"
+                      : "bg-white text-[#555]"
+                  }`}
+                >
+                  QR Only
+                </button>
+              </div>
+
+              {qrConfig.displayMode === "qr_with_info" && (
+                <>
+                  {(
+                    [
+                      { key: "showProductName", label: "Name" },
+                      { key: "showWeightPrice", label: "Weight & ₹" },
+                      { key: "showBatch", label: "Batch No" },
+                      { key: "showExpiry", label: "Expiry" },
+                      { key: "showBarcodeText", label: "SKU Code" },
+                    ] as const
+                  ).map((opt) => (
+                    <label
+                      key={opt.key}
+                      className="inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={qrConfig[opt.key]}
+                        onChange={(e) =>
+                          setQrConfig({
+                            ...qrConfig,
+                            [opt.key]: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>{opt.label}</span>
+                    </label>
+                  ))}
+                </>
+              )}
+
+              <label className="inline-flex items-center gap-1.5 cursor-pointer ml-auto">
+                <input
+                  type="checkbox"
+                  checked={qrConfig.showBorder}
+                  onChange={(e) =>
+                    setQrConfig({ ...qrConfig, showBorder: e.target.checked })
+                  }
+                />
+                <span>Show Cut Border</span>
+              </label>
+            </div>
+
+            {/* Variants & Batch Assignment Table */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQrRows((prev) =>
+                        prev.map((r) => ({ ...r, selected: true }))
+                      )
+                    }
+                    className="font-semibold text-[#111111] underline"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQrRows((prev) =>
+                        prev.map((r) => ({ ...r, selected: false }))
+                      )
+                    }
+                    className="font-semibold text-[#707072] underline"
+                  >
+                    Deselect All
+                  </button>
+                </div>
+                <span className="text-[#707072]">
+                  Total:{" "}
+                  <strong>
+                    {qrRows
+                      .filter((r) => r.selected)
+                      .reduce((s, r) => s + (r.copies || 0), 0)}
+                  </strong>{" "}
+                  stickers
+                </span>
+              </div>
+
+              <div className="max-h-60 overflow-y-auto border border-[#EAEAEA] rounded-xl divide-y divide-[#F3F3F3]">
+                {qrRows.map((row, idx) => (
+                  <div
+                    key={`${row.productId}-${row.weightLabel}-${idx}`}
+                    className="grid grid-cols-12 gap-2 items-center p-2 text-xs"
+                  >
+                    <div className="col-span-5 flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={row.selected}
+                        onChange={(e) =>
+                          setQrRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx ? { ...r, selected: e.target.checked } : r
+                            )
+                          )
+                        }
+                      />
+                      <span className="font-semibold truncate">
+                        {row.productName}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-[#F3F3F3] text-[10px] font-bold shrink-0">
+                        {row.weightLabel}
+                      </span>
+                    </div>
+
+                    <div className="col-span-3">
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          const b = qrBatches.find((x) => x.id === e.target.value);
+                          if (!b) return;
+                          setQrRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    batchNo: b.batch_no,
+                                    expiryDate: b.expiry_date,
+                                  }
+                                : r
+                            )
+                          );
+                        }}
+                        className="w-full px-2 py-1 border border-[#E5E5E5] rounded-lg text-[11px] bg-white"
+                      >
+                        <option value="">Pick Batch...</option>
+                        {qrBatches
+                          .filter((b) =>
+                            b.product_name
+                              .toLowerCase()
+                              .includes(row.productName.toLowerCase())
+                          )
+                          .map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.batch_no} ({b.expiry_date})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div className="col-span-2">
+                      <input
+                        type="text"
+                        placeholder="Batch No"
+                        value={row.batchNo || ""}
+                        onChange={(e) =>
+                          setQrRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx ? { ...r, batchNo: e.target.value } : r
+                            )
+                          )
+                        }
+                        className="w-full px-2 py-1 border border-[#E5E5E5] rounded-lg text-[11px] font-mono"
+                      />
+                    </div>
+
+                    <div className="col-span-2 flex items-center gap-1">
+                      <span className="text-[10px] text-[#707072]">Qty</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={row.copies}
+                        onChange={(e) =>
+                          setQrRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    copies: Math.max(
+                                      1,
+                                      parseInt(e.target.value || "1", 10) || 1
+                                    ),
+                                  }
+                                : r
+                            )
+                          )
+                        }
+                        className="w-full px-2 py-1 border border-[#E5E5E5] rounded-lg text-[11px] text-center"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#F0F0F0]">
+              <button
+                type="button"
+                onClick={() => setShowQrModal(false)}
+                className="px-4 py-2 text-xs font-semibold border border-[#E5E5E5] rounded-xl"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleGenerateQrSheet}
+                className="px-5 py-2 text-xs font-bold bg-[#111111] text-white rounded-xl inline-flex items-center gap-1.5"
+              >
+                <QrCode className="w-4 h-4" /> Generate Printable Sticker Sheet
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Confirmation Modal */}
       <DeleteConfirmModal
