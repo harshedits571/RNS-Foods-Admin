@@ -627,13 +627,45 @@ function renderGstInvoicePageHtml(
   `;
 }
 
+function deliverPrintableHtml(win: Window | null, html: string): boolean {
+  if (win) {
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    return true;
+  }
+  if (typeof document !== "undefined") {
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    document.body.appendChild(iframe);
+    const idoc = iframe.contentWindow?.document;
+    if (idoc) {
+      idoc.open();
+      idoc.write(html);
+      idoc.close();
+      setTimeout(() => {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        setTimeout(() => iframe.remove(), 2000);
+      }, 300);
+      return true;
+    }
+    iframe.remove();
+  }
+  return false;
+}
+
 export function openPrintableBulkGstInvoices(
   invoices: any[],
   settings: BillingSettings
 ): boolean {
   if (!invoices.length) return false;
-  const win = window.open("", "_blank", "width=960,height=1000");
-  if (!win) return false;
+  const win = typeof window !== "undefined" ? window.open("", "_blank", "width=960,height=1000") : null;
 
   const logoUrl =
     typeof window !== "undefined" ? `${window.location.origin}/logo.png` : "/logo.png";
@@ -649,7 +681,7 @@ export function openPrintableBulkGstInvoices(
       ? `Tax Invoice ${invoices[0].invoice_number || invoices[0].id}`
       : `Tax Invoices (${invoices.length} Bills)`;
 
-  win.document.write(`
+  const html = `
     <html>
       <head>
         <title>${docTitle}</title>
@@ -665,9 +697,8 @@ export function openPrintableBulkGstInvoices(
         ${pagesHtml}
       </body>
     </html>
-  `);
-  win.document.close();
-  return true;
+  `;
+  return deliverPrintableHtml(win, html);
 }
 
 export function openPrintableGstInvoice(invoice: any, settings: BillingSettings) {
@@ -704,8 +735,14 @@ export async function openPrintableBulkDeliveryLabels(
   settings: BillingSettings
 ) {
   if (!labels || labels.length === 0) return false;
-  const win = window.open("", "_blank", "width=950,height=1000");
-  if (!win) return false;
+  const win = typeof window !== "undefined" ? window.open("", "_blank", "width=950,height=1000") : null;
+  if (win) {
+    win.document.open();
+    win.document.write(
+      `<!DOCTYPE html><html><body style="font-family:system-ui;padding:32px;text-align:center;color:#333;">Generating ${labels.length} delivery slip(s)...</body></html>`
+    );
+    win.document.close();
+  }
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const qrUrls = await Promise.all(
@@ -815,7 +852,7 @@ export async function openPrintableBulkDeliveryLabels(
     })
     .join("");
 
-  win.document.write(`
+  const html = `<!DOCTYPE html>
     <html>
       <head>
         <title>Delivery Labels (${labels.length})</title>
@@ -883,7 +920,6 @@ export async function openPrintableBulkDeliveryLabels(
         </div>
       </body>
     </html>
-  `);
-  win.document.close();
-  return true;
+  `;
+  return deliverPrintableHtml(win, html);
 }

@@ -304,11 +304,6 @@ export default function OrdersPage() {
   };
 
   const handlePrintInvoice = (order: Order) => {
-    const win = window.open("", "_blank", "width=800,height=900");
-    if (!win) {
-      toast.error("Please allow popups to print the invoice");
-      return;
-    }
     const itemsRows = (order.items || [])
       .map(
         (i) => `
@@ -325,7 +320,7 @@ export default function OrdersPage() {
       ? `${order.address.street}${order.address.landmark ? ", " + order.address.landmark : ""}, ${order.address.city}, ${order.address.state} - ${order.address.pincode}`
       : "";
 
-    win.document.write(`
+    const html = `
       <html>
         <head>
           <title>Invoice #${order.id}</title>
@@ -376,8 +371,33 @@ export default function OrdersPage() {
           </div>
         </body>
       </html>
-    `);
-    win.document.close();
+    `;
+    const win = window.open("", "_blank", "width=800,height=900");
+    if (win) {
+      win.document.write(html);
+      win.document.close();
+      return;
+    }
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    document.body.appendChild(iframe);
+    const idoc = iframe.contentWindow?.document;
+    if (idoc) {
+      idoc.open();
+      idoc.write(html);
+      idoc.close();
+      setTimeout(() => {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        setTimeout(() => iframe.remove(), 2000);
+      }, 300);
+    } else {
+      iframe.remove();
+      toast.error("Please allow popups to print the invoice");
+    }
   };
 
   const filteredOrders = orders.filter((order) => {
@@ -401,7 +421,7 @@ export default function OrdersPage() {
     if (targets.length === 0) return;
 
     // Open print window synchronously before async work
-    const ok = openPrintableBulkDeliveryLabels(
+    const ok = await openPrintableBulkDeliveryLabels(
       targets.map((o) => ({
         orderId: o.id,
         customerName: o.customer_name,
@@ -575,11 +595,11 @@ export default function OrdersPage() {
           {selectedIds.length > 0 && (
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 const chosen = filteredOrders.filter((o) =>
                   selectedIds.includes(o.id)
                 );
-                const ok = openPrintableBulkDeliveryLabels(
+                const ok = await openPrintableBulkDeliveryLabels(
                   chosen.map((o) => ({
                     orderId: o.id,
                     customerName: o.customer_name,
@@ -727,8 +747,8 @@ export default function OrdersPage() {
 
                   <button
                     type="button"
-                    onClick={() => {
-                      const ok = openPrintableDeliveryLabel({
+                    onClick={async () => {
+                      const ok = await openPrintableDeliveryLabel({
                         orderId: order.id,
                         customerName: order.customer_name,
                         phone: order.phone,
