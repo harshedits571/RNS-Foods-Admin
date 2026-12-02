@@ -207,8 +207,18 @@ export function findProductVariantByBarcode<
 export async function openPrintableBarcodeLabels(
   items: BarcodeLabelItem[],
   config: StickerLayoutConfig = DEFAULT_STICKER_CONFIG
-) {
-  if (items.length === 0) return;
+): Promise<boolean> {
+  if (items.length === 0) return false;
+
+  // Open window synchronously before async QR rendering so browsers never block it as a popup
+  const win = typeof window !== "undefined" ? window.open("", "_blank") : null;
+  if (win) {
+    win.document.open();
+    win.document.write(
+      `<!DOCTYPE html><html><body style="font-family:system-ui;padding:32px;text-align:center;color:#333;">Generating ${items.length} QR label(s)...</body></html>`
+    );
+    win.document.close();
+  }
 
   // Expand copies and pre-render unique QR data URLs
   const expanded: BarcodeLabelItem[] = [];
@@ -355,11 +365,38 @@ export async function openPrintableBarcodeLabels(
 </body>
 </html>`;
 
-  const win = window.open("", "_blank");
-  if (!win) return;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
+  if (win) {
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    return true;
+  }
+
+  // Fallback if browser popup blocker still blocked window.open: print via hidden iframe
+  if (typeof document !== "undefined") {
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    document.body.appendChild(iframe);
+    const idoc = iframe.contentWindow?.document;
+    if (idoc) {
+      idoc.open();
+      idoc.write(html);
+      idoc.close();
+      setTimeout(() => {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        setTimeout(() => iframe.remove(), 2000);
+      }, 300);
+      return true;
+    }
+    iframe.remove();
+  }
+  return false;
 }
 
 function escapeHtml(str: string): string {

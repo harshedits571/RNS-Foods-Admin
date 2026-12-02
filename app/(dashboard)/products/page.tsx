@@ -226,7 +226,10 @@ export default function ProductsPage() {
       toast.error("Select at least one product variant to print");
       return;
     }
-    await openPrintableBarcodeLabels(selected, qrConfig);
+    const ok = await openPrintableBarcodeLabels(selected, qrConfig);
+    if (!ok) {
+      toast.error("Please allow popups in your browser to open the sticker sheet");
+    }
   };
 
   const loadCategories = useCallback(async () => {
