@@ -15,6 +15,9 @@ import {
   FileText,
   Printer,
   Tag,
+  Pencil,
+  Plus,
+  X,
 } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import DeleteConfirmModal from "@/components/admin/DeleteConfirmModal";
@@ -94,6 +97,123 @@ export default function OrdersPage() {
   const [billingSettings, setBillingSettings] = useState<BillingSettings>(
     DEFAULT_BILLING_SETTINGS
   );
+  const [catalogProducts, setCatalogProducts] = useState<
+    {
+      id: string;
+      name: string;
+      variants?: {
+        weight_label: string;
+        price: number;
+        stock_quantity?: number;
+      }[];
+    }[]
+  >([]);
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+  const [editForm, setEditForm] = useState<{
+    customer_name: string;
+    phone: string;
+    notes: string;
+    delivery_charge: string;
+    discount_amount: string;
+    items: OrderItem[];
+  }>({
+    customer_name: "",
+    phone: "",
+    notes: "",
+    delivery_charge: "0",
+    discount_amount: "0",
+    items: [],
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/admin/products")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => {
+        if (Array.isArray(d)) setCatalogProducts(d);
+      })
+      .catch(() => {});
+  }, []);
+
+  const openEditModal = (order: Order) => {
+    setEditingOrder(order);
+    setEditForm({
+      customer_name: order.customer_name || "",
+      phone: order.phone || "",
+      notes: order.notes || "",
+      delivery_charge: String(order.delivery_charge ?? 0),
+      discount_amount: String(order.discount_amount ?? 0),
+      items: Array.isArray(order.items)
+        ? order.items.map((it) => ({ ...it }))
+        : [],
+    });
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOrder) return;
+    const validItems = editForm.items
+      .filter((it) => it.name.trim() && it.quantity > 0)
+      .map((it) => ({
+        productId: it.productId || "",
+        name: it.name.trim(),
+        weight: it.weight.trim() || "100g",
+        price: Math.max(0, Number(it.price) || 0),
+        quantity: Math.max(1, Number(it.quantity) || 1),
+      }));
+    if (validItems.length === 0) {
+      toast.error("Order must have at least one item");
+      return;
+    }
+
+    const subtotal = validItems.reduce(
+      (s, it) => s + it.price * it.quantity,
+      0
+    );
+    const deliveryCharge = Math.max(
+      0,
+      parseFloat(editForm.delivery_charge || "0") || 0
+    );
+    const discountAmount = Math.max(
+      0,
+      parseFloat(editForm.discount_amount || "0") || 0
+    );
+    const totalAmount = Math.max(0, subtotal + deliveryCharge - discountAmount);
+    const totalItems = validItems.reduce((s, it) => s + it.quantity, 0);
+
+    setSavingEdit(true);
+    try {
+      const res = await fetch(`/api/admin/orders/${editingOrder.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customer_name: editForm.customer_name.trim(),
+          phone: editForm.phone.trim(),
+          notes: editForm.notes.trim(),
+          items: validItems,
+          subtotal_amount: subtotal,
+          delivery_charge: deliveryCharge,
+          discount_amount: discountAmount,
+          total_items: totalItems,
+          total_amount: totalAmount,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Failed to update order");
+      }
+      const updated = await res.json();
+      setOrders((prev) =>
+        prev.map((o) => (o.id === editingOrder.id ? { ...o, ...updated } : o))
+      );
+      toast.success("Order updated & stock adjusted!");
+      setEditingOrder(null);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save order changes");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const loadOrders = useCallback(
     async (opts?: { append?: boolean; cursor?: string | null; silent?: boolean }) => {
@@ -629,6 +749,16 @@ export default function OrdersPage() {
 
                   <button
                     type="button"
+                    onClick={() => openEditModal(order)}
+                    className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#F5F5F5] hover:bg-[#EAEAEA] text-[#111111] rounded-xl text-xs font-semibold transition"
+                    title="Edit Order Items & Details"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handlePrintInvoice(order)}
                     className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#F5F5F5] hover:bg-[#EAEAEA] text-[#111111] rounded-xl text-xs font-semibold transition"
                     title="Print Invoice"
@@ -749,6 +879,365 @@ export default function OrdersPage() {
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Edit Order Modal */}
+      {editingOrder && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handleSaveEdit}
+            className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-xl my-8"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[#F0F0F0]">
+              <div>
+                <h2 className="text-base font-bold text-[#111111]">
+                  Edit Order #{String(editingOrder.id).slice(-6).toUpperCase()}
+                </h2>
+                <p className="text-xs text-[#707072]">
+                  Replace, add, or remove items — totals &amp; stock adjust automatically.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingOrder(null)}
+                className="p-1 text-[#707072] hover:text-[#111111]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  Customer Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editForm.customer_name}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, customer_name: e.target.value })
+                  }
+                  className="w-full px-3 py-2 bg-[#F9F9F9] border border-[#E5E5E5] rounded-xl text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  Phone Number
+                </label>
+                <input
+                  type="text"
+                  value={editForm.phone}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, phone: e.target.value })
+                  }
+                  className="w-full px-3 py-2 bg-[#F9F9F9] border border-[#E5E5E5] rounded-xl text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Items */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[10px] font-bold uppercase text-[#707072]">
+                  Order Items ({editForm.items.length})
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditForm((prev) => ({
+                      ...prev,
+                      items: [
+                        ...prev.items,
+                        {
+                          productId: "",
+                          name: "",
+                          weight: "100g",
+                          price: 0,
+                          quantity: 1,
+                        },
+                      ],
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#111111] hover:underline"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Item
+                </button>
+              </div>
+
+              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                {editForm.items.map((item, idx) => {
+                  const matchedProd =
+                    (item.productId &&
+                      catalogProducts.find((p) => p.id === item.productId)) ||
+                    catalogProducts.find(
+                      (p) =>
+                        p.name.trim().toLowerCase() ===
+                        item.name.trim().toLowerCase()
+                    );
+                  const variants = matchedProd?.variants || [];
+
+                  return (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-12 gap-2 items-center bg-[#F9F9F9] p-2.5 rounded-xl border border-[#EAEAEA]"
+                    >
+                      <div className="col-span-12 sm:col-span-5">
+                        <input
+                          list="orders-edit-products-list"
+                          value={item.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const prod = catalogProducts.find(
+                              (p) =>
+                                p.name.trim().toLowerCase() ===
+                                val.trim().toLowerCase()
+                            );
+                            const v0 = prod?.variants?.[0];
+                            setEditForm((prev) => ({
+                              ...prev,
+                              items: prev.items.map((it, i) =>
+                                i === idx
+                                  ? {
+                                      ...it,
+                                      productId: prod?.id || "",
+                                      name: prod?.name || val,
+                                      weight: v0?.weight_label || it.weight,
+                                      price:
+                                        v0?.price !== undefined
+                                          ? Number(v0.price)
+                                          : it.price,
+                                    }
+                                  : it
+                              ),
+                            }));
+                          }}
+                          placeholder="Product name"
+                          className="w-full px-2.5 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                        />
+                      </div>
+
+                      <div className="col-span-4 sm:col-span-3">
+                        {variants.length > 0 ? (
+                          <select
+                            value={item.weight}
+                            onChange={(e) => {
+                              const w = e.target.value;
+                              const v = variants.find(
+                                (x) => x.weight_label === w
+                              );
+                              setEditForm((prev) => ({
+                                ...prev,
+                                items: prev.items.map((it, i) =>
+                                  i === idx
+                                    ? {
+                                        ...it,
+                                        weight: w,
+                                        price:
+                                          v?.price !== undefined
+                                            ? Number(v.price)
+                                            : it.price,
+                                      }
+                                    : it
+                                ),
+                              }));
+                            }}
+                            className="w-full px-2 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                          >
+                            {variants.map((v, vi) => (
+                              <option key={vi} value={v.weight_label}>
+                                {v.weight_label} (Stock: {v.stock_quantity ?? 0})
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            value={item.weight}
+                            onChange={(e) =>
+                              setEditForm((prev) => ({
+                                ...prev,
+                                items: prev.items.map((it, i) =>
+                                  i === idx
+                                    ? { ...it, weight: e.target.value }
+                                    : it
+                                ),
+                              }))
+                            }
+                            placeholder="Weight"
+                            className="w-full px-2.5 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                          />
+                        )}
+                      </div>
+
+                      <div className="col-span-3 sm:col-span-1">
+                        <input
+                          type="number"
+                          min={1}
+                          value={item.quantity}
+                          onChange={(e) =>
+                            setEditForm((prev) => ({
+                              ...prev,
+                              items: prev.items.map((it, i) =>
+                                i === idx
+                                  ? {
+                                      ...it,
+                                      quantity: Math.max(
+                                        1,
+                                        parseInt(e.target.value || "1", 10) || 1
+                                      ),
+                                    }
+                                  : it
+                              ),
+                            }))
+                          }
+                          title="Quantity"
+                          className="w-full px-2 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs text-center"
+                        />
+                      </div>
+
+                      <div className="col-span-4 sm:col-span-2">
+                        <input
+                          type="number"
+                          min={0}
+                          value={item.price}
+                          onChange={(e) =>
+                            setEditForm((prev) => ({
+                              ...prev,
+                              items: prev.items.map((it, i) =>
+                                i === idx
+                                  ? {
+                                      ...it,
+                                      price: Math.max(
+                                        0,
+                                        parseFloat(e.target.value || "0") || 0
+                                      ),
+                                    }
+                                  : it
+                              ),
+                            }))
+                          }
+                          title="Unit Price ₹"
+                          className="w-full px-2 py-1.5 bg-white border border-[#E5E5E5] rounded-lg text-xs"
+                        />
+                      </div>
+
+                      <div className="col-span-1 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditForm((prev) => ({
+                              ...prev,
+                              items:
+                                prev.items.length > 1
+                                  ? prev.items.filter((_, i) => i !== idx)
+                                  : prev.items,
+                            }))
+                          }
+                          className="text-[#707072] hover:text-[#D30005]"
+                          title="Remove item"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <datalist id="orders-edit-products-list">
+                {catalogProducts.map((p) => (
+                  <option key={p.id} value={p.name} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[#F0F0F0]">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  Delivery Charge (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editForm.delivery_charge}
+                  onChange={(e) =>
+                    setEditForm({
+                      ...editForm,
+                      delivery_charge: e.target.value,
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-[#F9F9F9] border border-[#E5E5E5] rounded-xl text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  Discount (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editForm.discount_amount}
+                  onChange={(e) =>
+                    setEditForm({
+                      ...editForm,
+                      discount_amount: e.target.value,
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-[#F9F9F9] border border-[#E5E5E5] rounded-xl text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                  New Total
+                </label>
+                <div className="px-3 py-2 bg-[#F5F5F5] rounded-xl text-xs font-bold text-[#111111]">
+                  ₹
+                  {Math.max(
+                    0,
+                    editForm.items.reduce(
+                      (s, it) => s + it.price * it.quantity,
+                      0
+                    ) +
+                      (parseFloat(editForm.delivery_charge || "0") || 0) -
+                      (parseFloat(editForm.discount_amount || "0") || 0)
+                  ).toLocaleString("en-IN")}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-[#707072] mb-1">
+                Order Notes
+              </label>
+              <input
+                type="text"
+                value={editForm.notes}
+                onChange={(e) =>
+                  setEditForm({ ...editForm, notes: e.target.value })
+                }
+                placeholder="Customer request / replacement note..."
+                className="w-full px-3 py-2 bg-[#F9F9F9] border border-[#E5E5E5] rounded-xl text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingOrder(null)}
+                className="px-4 py-2 text-xs font-semibold border border-[#E5E5E5] rounded-xl"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="px-5 py-2 text-xs font-bold bg-[#111111] text-white rounded-xl disabled:opacity-60"
+              >
+                {savingEdit ? "Saving..." : "Save Order Changes"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

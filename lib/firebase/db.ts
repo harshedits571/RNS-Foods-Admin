@@ -207,6 +207,121 @@ export async function updateOrderStatus(id: string, status: string) {
   return { id: updated.id, ...updated.data() };
 }
 
+export async function updateOrderDetails(
+  id: string,
+  payload: Record<string, any>
+) {
+  const docRef = doc(db, "orders", id);
+  const existingSnap = await getDoc(docRef);
+  if (!existingSnap.exists()) {
+    throw new Error("Order not found");
+  }
+  const existingData = existingSnap.data();
+  const now = new Date().toISOString();
+
+  // Adjust product variant stock based on diff between old items and new items
+  if (Array.isArray(payload.items)) {
+    try {
+      const oldItems: any[] = Array.isArray(existingData.items)
+        ? existingData.items
+        : [];
+      const newItems: any[] = payload.items;
+
+      const deltaByKey = new Map<
+        string,
+        { productId?: string; name: string; weight: string; delta: number }
+      >();
+
+      const makeKey = (it: any) =>
+        `${String(it.productId || it.name || "").trim().toLowerCase()}::${String(
+          it.weight || ""
+        )
+          .trim()
+          .toLowerCase()}`;
+
+      for (const it of oldItems) {
+        const key = makeKey(it);
+        const cur = deltaByKey.get(key) || {
+          productId: it.productId,
+          name: String(it.name || ""),
+          weight: String(it.weight || ""),
+          delta: 0,
+        };
+        cur.delta -= Math.max(0, Number(it.quantity || 0));
+        deltaByKey.set(key, cur);
+      }
+
+      for (const it of newItems) {
+        const key = makeKey(it);
+        const cur = deltaByKey.get(key) || {
+          productId: it.productId,
+          name: String(it.name || ""),
+          weight: String(it.weight || ""),
+          delta: 0,
+        };
+        if (it.productId && !cur.productId) cur.productId = it.productId;
+        cur.delta += Math.max(0, Number(it.quantity || 0));
+        deltaByKey.set(key, cur);
+      }
+
+      const hasChanges = Array.from(deltaByKey.values()).some(
+        (d) => d.delta !== 0
+      );
+      if (hasChanges) {
+        const productsSnap = await getDocs(collection(db, "products"));
+        const productDocs: Record<string, any>[] = productsSnap.docs.map(
+          (d) => ({ id: d.id, ...(d.data() as Record<string, any>) })
+        );
+        const pendingUpdates = new Map<string, any[]>();
+
+        for (const entry of deltaByKey.values()) {
+          if (entry.delta === 0) continue;
+          const prod =
+            (entry.productId &&
+              productDocs.find((p) => p.id === entry.productId)) ||
+            productDocs.find(
+              (p) =>
+                String(p.name || "").trim().toLowerCase() ===
+                entry.name.trim().toLowerCase()
+            );
+          if (!prod || !Array.isArray(prod.variants)) continue;
+
+          const variants = pendingUpdates.get(prod.id) || [...prod.variants];
+          const vIdx = variants.findIndex(
+            (v: any) =>
+              String(v.weight_label || "").trim().toLowerCase() ===
+              entry.weight.trim().toLowerCase()
+          );
+          if (vIdx !== -1) {
+            const curStock = Number(variants[vIdx]?.stock_quantity ?? 0);
+            variants[vIdx] = {
+              ...variants[vIdx],
+              stock_quantity: Math.max(0, curStock - entry.delta),
+            };
+            pendingUpdates.set(prod.id, variants);
+          }
+        }
+
+        await Promise.all(
+          Array.from(pendingUpdates.entries()).map(([prodId, variants]) =>
+            updateDoc(doc(db, "products", prodId), {
+              variants,
+              updated_at: now,
+            })
+          )
+        );
+      }
+    } catch (err) {
+      console.error("Failed to adjust stock on order edit:", err);
+    }
+  }
+
+  const updateData = { ...payload, updated_at: now };
+  await updateDoc(docRef, updateData);
+  const updated = await getDoc(docRef);
+  return { id: updated.id, ...updated.data() };
+}
+
 export async function deleteOrder(id: string) {
   await deleteDoc(doc(db, "orders", id));
 }
