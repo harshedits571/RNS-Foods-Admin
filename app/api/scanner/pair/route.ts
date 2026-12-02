@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getScanSession } from "@/lib/scanner-store";
+import { getScanSession, saveScanSession } from "@/lib/scanner-store";
 
 export async function POST(request: Request) {
   try {
@@ -11,7 +11,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const session = getScanSession(String(sessionId));
+    const session = await getScanSession(String(sessionId));
     if (!session) {
       return NextResponse.json(
         { error: "Scan session expired or not found. Please refresh the desktop QR code." },
@@ -24,6 +24,7 @@ export async function POST(request: Request) {
     }
 
     session.paired = true;
+    await saveScanSession(session);
 
     return NextResponse.json({
       ok: true,

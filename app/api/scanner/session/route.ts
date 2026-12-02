@@ -27,7 +27,7 @@ export async function POST(request: Request) {
         : mode === "box_dispatch"
         ? "box_dispatch"
         : "billing";
-    const session = createScanSession(
+    const session = await createScanSession(
       String(sessionId),
       String(pairKey),
       normalizedMode,
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const sessionId = searchParams.get("s") || "";
-  const session = getScanSession(sessionId);
+  const session = await getScanSession(sessionId);
   if (!session) {
     return NextResponse.json({ error: "Session not found" }, { status: 404 });
   }

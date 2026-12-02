@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { collection, doc, getDoc, getDocs, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase/config";
 import { findProductVariantByBarcode } from "@/lib/barcode";
-import { getScanSession, type ScanEvent } from "@/lib/scanner-store";
+import {
+  getScanSession,
+  saveScanSession,
+  type ScanEvent,
+} from "@/lib/scanner-store";
 
 export async function POST(request: Request) {
   try {
@@ -15,7 +19,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const session = getScanSession(String(sessionId));
+    const session = await getScanSession(String(sessionId));
     if (!session) {
       return NextResponse.json(
         { error: "Scan session expired or not found" },
@@ -87,6 +91,7 @@ export async function POST(request: Request) {
           created_at: new Date().toISOString(),
         };
         session.events.push(dupEvent);
+        await saveScanSession(session);
         return NextResponse.json(
           { ok: false, verifyStatus: "overpacked", error: msg, item: dupEvent },
           { status: 409 }
@@ -123,6 +128,7 @@ export async function POST(request: Request) {
         created_at: now,
       };
       session.events.push(boxEvent);
+      await saveScanSession(session);
       return NextResponse.json({
         ok: true,
         eventId,
@@ -156,6 +162,7 @@ export async function POST(request: Request) {
         created_at: new Date().toISOString(),
       };
       session.events.push(eventPayload);
+      await saveScanSession(session);
       return NextResponse.json({
         ok: true,
         eventId,
@@ -214,6 +221,7 @@ export async function POST(request: Request) {
           created_at: new Date().toISOString(),
         };
         session.events.push(errEvent);
+        await saveScanSession(session);
         return NextResponse.json(
           { ok: false, verifyStatus: "wrong_item", error: msg, item: errEvent },
           { status: 422 }
@@ -239,6 +247,7 @@ export async function POST(request: Request) {
           created_at: new Date().toISOString(),
         };
         session.events.push(overEvent);
+        await saveScanSession(session);
         return NextResponse.json(
           { ok: false, verifyStatus: "overpacked", error: msg, item: overEvent },
           { status: 409 }
@@ -294,6 +303,7 @@ export async function POST(request: Request) {
         created_at: new Date().toISOString(),
       };
       session.events.push(okEvent);
+      await saveScanSession(session);
       return NextResponse.json({
         ok: true,
         eventId,
@@ -319,6 +329,7 @@ export async function POST(request: Request) {
     };
 
     session.events.push(eventPayload);
+    await saveScanSession(session);
 
     return NextResponse.json({
       ok: true,

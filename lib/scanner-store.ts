@@ -1,3 +1,6 @@
+import { doc, getDoc, setDoc } from "firebase/firestore";
+import { db } from "@/lib/firebase/config";
+
 export type ScanMode =
   | "billing"
   | "stock_in"
@@ -49,6 +52,8 @@ export type ScanSession = {
   events: ScanEvent[];
 };
 
+const COLLECTION = "scanner_sessions";
+
 const globalStore = globalThis as unknown as {
   __rnrScanSessions?: Map<string, ScanSession>;
 };
@@ -60,7 +65,35 @@ function getMap(): Map<string, ScanSession> {
   return globalStore.__rnrScanSessions;
 }
 
-export function createScanSession(
+function stripUndefined<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+export async function saveScanSession(session: ScanSession): Promise<void> {
+  const trimmed: ScanSession = {
+    ...session,
+    events: Array.isArray(session.events) ? session.events.slice(-60) : [],
+  };
+  getMap().set(trimmed.id, trimmed);
+  await setDoc(doc(db, COLLECTION, trimmed.id), stripUndefined(trimmed));
+}
+
+export async function getScanSession(id: string): Promise<ScanSession | null> {
+  if (!id) return null;
+  try {
+    const snap = await getDoc(doc(db, COLLECTION, id));
+    if (snap.exists()) {
+      const data = snap.data() as ScanSession;
+      getMap().set(id, data);
+      return data;
+    }
+  } catch {
+    // Fallback to in-memory cache if transient read error
+  }
+  return getMap().get(id) ?? null;
+}
+
+export async function createScanSession(
   id: string,
   pairKey: string,
   mode: ScanMode,
@@ -69,16 +102,8 @@ export function createScanSession(
     expectedItems?: ExpectedPackItem[];
     captureTarget?: CaptureTargetInfo;
   }
-): ScanSession {
-  const map = getMap();
-  // Prune sessions older than 4 hours
-  const cutoff = Date.now() - 4 * 60 * 60 * 1000;
-  for (const [k, v] of map.entries()) {
-    if (new Date(v.created_at).getTime() < cutoff) {
-      map.delete(k);
-    }
-  }
-  const existing = map.get(id);
+): Promise<ScanSession> {
+  const existing = await getScanSession(id);
   if (existing && existing.pair_key === pairKey) {
     existing.mode = mode;
     if (opts?.activeOrderId !== undefined) {
@@ -90,8 +115,10 @@ export function createScanSession(
     if (opts?.captureTarget !== undefined) {
       existing.capture_target = opts.captureTarget;
     }
+    await saveScanSession(existing);
     return existing;
   }
+
   const session: ScanSession = {
     id,
     pair_key: pairKey,
@@ -103,10 +130,6 @@ export function createScanSession(
     capture_target: opts?.captureTarget,
     events: [],
   };
-  map.set(id, session);
+  await saveScanSession(session);
   return session;
-}
-
-export function getScanSession(id: string): ScanSession | null {
-  return getMap().get(id) ?? null;
 }
