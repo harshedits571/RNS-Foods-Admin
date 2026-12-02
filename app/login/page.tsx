@@ -25,10 +25,13 @@ export default function LoginPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token }),
       });
-      const sessionData = await sessionRes.json();
+      const sessionData = await sessionRes.json().catch(() => ({}));
       if (!sessionRes.ok) {
         await signOut(auth);
-        throw new Error(sessionData.error || "Unauthorized admin account");
+        throw new Error(
+          sessionData.error ||
+            `Unauthorized or session error (HTTP ${sessionRes.status})`
+        );
       }
       toast.success("Welcome back!");
       router.push("/dashboard");

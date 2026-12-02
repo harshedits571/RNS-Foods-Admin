@@ -7,19 +7,19 @@ import {
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
-  const ip = getClientIp(request);
-  const rl = checkRateLimit(`admin-login:${ip}`, {
-    limit: 15,
-    windowMs: 60_000,
-  });
-  if (!rl.allowed) {
-    return NextResponse.json(
-      { error: "Too many login attempts. Please wait a minute." },
-      { status: 429 }
-    );
-  }
-
   try {
+    const ip = getClientIp(request);
+    const rl = checkRateLimit(`admin-login:${ip}`, {
+      limit: 15,
+      windowMs: 60_000,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many login attempts. Please wait a minute." },
+        { status: 429 }
+      );
+    }
+
     const { token } = await request.json();
     if (!token || typeof token !== "string") {
       return NextResponse.json({ error: "Missing token" }, { status: 400 });
