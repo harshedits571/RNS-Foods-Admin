@@ -2471,9 +2471,9 @@ export default function WholesalersPage() {
 
       <DeleteConfirmModal
         isOpen={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
+        onCancel={() => setDeleteTarget(null)}
         onConfirm={handleDeleteConfirm}
-        isLoading={isDeleting}
+        isDeleting={isDeleting}
         title={
           deleteTarget?.type === "shop"
             ? "Delete Wholesaler Shop"
