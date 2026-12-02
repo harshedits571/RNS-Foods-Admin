@@ -43,13 +43,16 @@ export async function POST(request: Request) {
       );
     }
 
+    const isHttps =
+      request.url.startsWith("https://") ||
+      request.headers.get("x-forwarded-proto") === "https";
     const res = NextResponse.json({ ok: true, email: verified.email });
     res.cookies.set(ADMIN_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: "lax",
       path: "/",
       maxAge: 60 * 60 * 24 * 7,
-      secure: process.env.NODE_ENV === "production",
+      secure: isHttps,
     });
     return res;
   } catch {

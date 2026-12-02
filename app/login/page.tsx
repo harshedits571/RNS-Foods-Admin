@@ -34,8 +34,7 @@ export default function LoginPage() {
         );
       }
       toast.success("Welcome back!");
-      router.push("/dashboard");
-      router.refresh();
+      window.location.assign("/dashboard");
     } catch (err: any) {
       toast.error(err?.message || "Invalid email or password");
       setLoading(false);
