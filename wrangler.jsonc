@@ -1,5 +1,5 @@
 {
-  "name": "masala-admin",
+  "name": "rns-foods-admin",
   "main": ".open-next/worker.js",
   "compatibility_date": "2025-03-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -13,7 +13,7 @@
   "services": [
     {
       "binding": "WORKER_SELF_REFERENCE",
-      "service": "masala-admin"
+      "service": "rns-foods-admin"
     }
   ]
 }
