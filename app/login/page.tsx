@@ -11,11 +11,13 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
   const router = useRouter();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setErrorMsg("");
 
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
@@ -23,6 +25,7 @@ export default function LoginPage() {
       const sessionRes = await fetch("/api/auth/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ token }),
       });
       const sessionData = await sessionRes.json().catch(() => ({}));
@@ -36,7 +39,9 @@ export default function LoginPage() {
       toast.success("Welcome back!");
       window.location.assign("/dashboard");
     } catch (err: any) {
-      toast.error(err?.message || "Invalid email or password");
+      const msg = err?.message || "Invalid email or password";
+      setErrorMsg(msg);
+      toast.error(msg);
       setLoading(false);
     }
   };
@@ -115,6 +120,12 @@ export default function LoginPage() {
                 />
               </div>
             </div>
+
+            {errorMsg && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+                {errorMsg}
+              </div>
+            )}
 
             <button
               type="submit"
