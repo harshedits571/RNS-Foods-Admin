@@ -52,7 +52,11 @@ export type ScanSession = {
   events: ScanEvent[];
 };
 
-const COLLECTION = "scanner_sessions";
+const COLLECTION = "site_settings";
+
+function sessionDocId(id: string) {
+  return `scanner_session_${id}`;
+}
 
 const globalStore = globalThis as unknown as {
   __rnrScanSessions?: Map<string, ScanSession>;
@@ -75,13 +79,13 @@ export async function saveScanSession(session: ScanSession): Promise<void> {
     events: Array.isArray(session.events) ? session.events.slice(-60) : [],
   };
   getMap().set(trimmed.id, trimmed);
-  await setDoc(doc(db, COLLECTION, trimmed.id), stripUndefined(trimmed));
+  await setDoc(doc(db, COLLECTION, sessionDocId(trimmed.id)), stripUndefined(trimmed));
 }
 
 export async function getScanSession(id: string): Promise<ScanSession | null> {
   if (!id) return null;
   try {
-    const snap = await getDoc(doc(db, COLLECTION, id));
+    const snap = await getDoc(doc(db, COLLECTION, sessionDocId(id)));
     if (snap.exists()) {
       const data = snap.data() as ScanSession;
       getMap().set(id, data);
