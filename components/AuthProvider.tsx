@@ -1,39 +1,44 @@
-'use client';
+"use client";
 
-import { useEffect } from 'react';
-import { onIdTokenChanged, signOut } from 'firebase/auth';
-import { auth } from '@/lib/firebase/config';
-import { useRouter } from 'next/navigation';
+import { useEffect, useRef } from "react";
+import { onIdTokenChanged, signOut } from "firebase/auth";
+import { auth } from "@/lib/firebase/config";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
+  const lastSyncedTokenRef = useRef<string | null>(null);
 
   useEffect(() => {
     const unsubscribe = onIdTokenChanged(auth, async (user) => {
       if (!user) {
-        await fetch('/api/auth/session', { method: 'DELETE' });
+        lastSyncedTokenRef.current = null;
+        await fetch("/api/auth/session", { method: "DELETE" }).catch(() => {});
         return;
       }
 
       const token = await user.getIdToken();
-      const res = await fetch('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      if (lastSyncedTokenRef.current === token) {
+        return;
+      }
+
+      const res = await fetch("/api/auth/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token }),
       });
 
       if (res.status === 401 || res.status === 403) {
+        lastSyncedTokenRef.current = null;
         await signOut(auth);
         return;
       }
 
       if (res.ok) {
-        router.refresh();
+        lastSyncedTokenRef.current = token;
       }
     });
 
     return () => unsubscribe();
-  }, [router]);
+  }, []);
 
   return <>{children}</>;
 }
