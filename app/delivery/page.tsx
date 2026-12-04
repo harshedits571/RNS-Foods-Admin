@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import {
   Truck,
@@ -126,6 +126,11 @@ export default function DeliveryAppPage() {
   const [deliveringItem, setDeliveringItem] = useState<any | null>(null);
   const [deliveryNote, setDeliveryNote] = useState("");
   const [swipeProgress, setSwipeProgress] = useState(0);
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const swipeTrackRef = useRef<HTMLDivElement | null>(null);
+  const swipeStartXRef = useRef<number | null>(null);
+  const swipeMaxRef = useRef<number>(0);
   const [submitting, setSubmitting] = useState(false);
 
   // Sample form
@@ -497,6 +502,8 @@ export default function DeliveryAppPage() {
       toast.success("Marked as Delivered! Admin updated.");
       setDeliveringItem(null);
       setDeliveryNote("");
+      setSwipeProgress(0);
+      setSwipeOffset(0);
     } catch (err: any) {
       toast.error(err.message || "Failed to update delivery");
     } finally {
@@ -1528,6 +1535,7 @@ export default function DeliveryAppPage() {
               onClick={() => {
                 setDeliveringItem(null);
                 setSwipeProgress(0);
+                setSwipeOffset(0);
               }}
               className="text-sm font-bold text-[#111111] flex items-center gap-1.5"
             >
@@ -1675,47 +1683,81 @@ export default function DeliveryAppPage() {
                   />
                 </div>
 
-                {/* Swipe-to-Confirm Slider */}
+                {/* Real Draggable Circle Swipe-to-Confirm */}
                 <div>
-                  <div className="relative h-14 rounded-2xl bg-[#E8F5EE] border-2 border-[#007D48]/30 overflow-hidden select-none flex items-center justify-center">
+                  <div
+                    ref={swipeTrackRef}
+                    className="relative h-14 rounded-full bg-[#E8F5EE] border-2 border-[#007D48]/30 overflow-hidden select-none flex items-center justify-center"
+                  >
                     <div
-                      className="absolute inset-y-0 left-0 bg-[#007D48]/20 transition-none"
-                      style={{ width: `${swipeProgress}%` }}
+                      className="absolute inset-y-0 left-0 bg-[#007D48]/20 pointer-events-none"
+                      style={{
+                        width: `${swipeOffset + 52}px`,
+                        transition: isSwiping ? "none" : "width 200ms ease",
+                      }}
                     />
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#007D48] pointer-events-none">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#007D48] pointer-events-none pl-10">
                       {submitting
                         ? "Updating Delivery..."
-                        : swipeProgress >= 90
+                        : swipeProgress >= 88
                         ? "Release to Mark Delivered!"
-                        : "Swipe Right to Mark Delivered →"}
+                        : "Slide Circle to Deliver →"}
                     </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={swipeProgress}
-                      disabled={submitting}
-                      onChange={(e) => setSwipeProgress(Number(e.target.value))}
-                      onTouchEnd={() => {
-                        if (swipeProgress >= 90 && !submitting) {
+                    <div
+                      role="slider"
+                      aria-label="Slide circle right to mark delivered"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={swipeProgress}
+                      onPointerDown={(e) => {
+                        if (submitting) return;
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        const trackWidth =
+                          swipeTrackRef.current?.clientWidth || 280;
+                        swipeMaxRef.current = Math.max(1, trackWidth - 56);
+                        swipeStartXRef.current = e.clientX;
+                        setIsSwiping(true);
+                      }}
+                      onPointerMove={(e) => {
+                        if (swipeStartXRef.current === null || submitting) return;
+                        const max = swipeMaxRef.current || 1;
+                        const dx = e.clientX - swipeStartXRef.current;
+                        const clamped = Math.max(0, Math.min(max, dx));
+                        setSwipeOffset(clamped);
+                        setSwipeProgress(Math.round((clamped / max) * 100));
+                      }}
+                      onPointerUp={() => {
+                        if (swipeStartXRef.current === null) return;
+                        const max = swipeMaxRef.current || 1;
+                        const reached = swipeOffset / max >= 0.88;
+                        swipeStartXRef.current = null;
+                        setIsSwiping(false);
+                        if (reached && !submitting) {
+                          setSwipeOffset(max);
+                          setSwipeProgress(100);
                           handleConfirmDelivered();
                         } else {
+                          setSwipeOffset(0);
                           setSwipeProgress(0);
                         }
                       }}
-                      onMouseUp={() => {
-                        if (swipeProgress >= 90 && !submitting) {
-                          handleConfirmDelivered();
-                        } else {
-                          setSwipeProgress(0);
-                        }
+                      onPointerCancel={() => {
+                        swipeStartXRef.current = null;
+                        setIsSwiping(false);
+                        setSwipeOffset(0);
+                        setSwipeProgress(0);
                       }}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                      aria-label="Swipe to mark delivered"
-                    />
+                      style={{
+                        transform: `translateX(${swipeOffset}px)`,
+                        transition: isSwiping ? "none" : "transform 200ms ease",
+                      }}
+                      className="absolute left-1 top-1 w-11 h-11 rounded-full bg-[#007D48] text-white shadow-md flex items-center justify-center touch-none cursor-grab active:cursor-grabbing select-none"
+                    >
+                      <CheckCircle2 className="w-5 h-5" />
+                    </div>
                   </div>
                   <p className="text-[11px] text-[#707072] text-center mt-1.5">
-                    Slide all the way to the right to confirm delivery
+                    Drag the green circle all the way to the right
                   </p>
                 </div>
               </div>
