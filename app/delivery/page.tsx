@@ -122,9 +122,10 @@ export default function DeliveryAppPage() {
   const [samples, setSamples] = useState<any[]>([]);
   const [fieldLogs, setFieldLogs] = useState<any[]>([]);
 
-  // Delivery modal / note
+  // Delivery detail modal / swipe-to-deliver
   const [deliveringItem, setDeliveringItem] = useState<any | null>(null);
   const [deliveryNote, setDeliveryNote] = useState("");
+  const [swipeProgress, setSwipeProgress] = useState(0);
   const [submitting, setSubmitting] = useState(false);
 
   // Sample form
@@ -860,9 +861,22 @@ export default function DeliveryAppPage() {
                           {d.subtitle}
                         </span>
                       </div>
-                      <h3 className="font-bold text-base text-[#111111] mt-1">
-                        {d.title}
-                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeliveringItem(d);
+                          setDeliveryNote("");
+                          setSwipeProgress(0);
+                        }}
+                        className="text-left group"
+                      >
+                        <h3 className="font-bold text-base text-[#111111] mt-1 group-hover:underline flex items-center gap-1.5">
+                          <span>{d.title}</span>
+                          <span className="text-[11px] font-semibold text-[#707072]">
+                            · View Details →
+                          </span>
+                        </h3>
+                      </button>
                     </div>
 
                     <div className="text-right">
@@ -929,17 +943,6 @@ export default function DeliveryAppPage() {
                         <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
                       </a>
                     )}
-                    {d.address && (
-                      <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(d.address)}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold"
-                      >
-                        <Navigation className="w-3.5 h-3.5" /> Map
-                      </a>
-                    )}
-
                     {(d.status === "packed" ||
                       d.status === "ready_for_dispatch" ||
                       d.status === "ready_for_pickup") && (
@@ -958,10 +961,11 @@ export default function DeliveryAppPage() {
                         onClick={() => {
                           setDeliveringItem(d);
                           setDeliveryNote("");
+                          setSwipeProgress(0);
                         }}
-                        className="ml-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#007D48] text-white text-xs font-bold"
+                        className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#111111] text-white text-xs font-bold"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Mark Delivered
+                        View Details &amp; Deliver →
                       </button>
                     )}
                   </div>
@@ -1515,39 +1519,219 @@ export default function DeliveryAppPage() {
         )}
       </main>
 
-      {/* Mark Delivered Confirmation Modal */}
+      {/* Full Order Detail Screen with Swipe-to-Deliver */}
       {deliveringItem && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-3xl p-5 space-y-4">
-            <h3 className="font-bold text-base text-[#111111]">
-              Confirm Delivery — {deliveringItem.title}
-            </h3>
-            <p className="text-xs text-[#707072]">
-              {deliveringItem.subtitle} · ₹
-              {deliveringItem.amount.toLocaleString("en-IN")}
-            </p>
-            <input
-              type="text"
-              placeholder="Optional note (e.g. Received by Ramesh / Cash paid)"
-              value={deliveryNote}
-              onChange={(e) => setDeliveryNote(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] rounded-xl"
-            />
-            <div className="flex gap-2">
-              <button
-                onClick={() => setDeliveringItem(null)}
-                className="flex-1 py-2.5 text-xs font-bold border border-[#EAEAEA] rounded-xl"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmDelivered}
-                disabled={submitting}
-                className="flex-1 py-2.5 text-xs font-bold bg-[#007D48] text-white rounded-xl"
-              >
-                {submitting ? "Updating..." : "Confirm Delivered"}
-              </button>
+        <div className="fixed inset-0 z-50 bg-[#F7F7F8] flex flex-col overflow-y-auto">
+          <div className="sticky top-0 z-10 bg-white border-b border-[#EAEAEA] px-4 py-3 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                setDeliveringItem(null);
+                setSwipeProgress(0);
+              }}
+              className="text-sm font-bold text-[#111111] flex items-center gap-1.5"
+            >
+              ← Back to Deliveries
+            </button>
+            <span className="text-xs font-bold uppercase px-2.5 py-1 rounded-full bg-amber-50 text-amber-700">
+              {deliveringItem.status}
+            </span>
+          </div>
+
+          <div className="max-w-xl w-full mx-auto p-4 space-y-4 flex-1 pb-10">
+            {/* Customer & Amount Card */}
+            <div className="bg-white border border-[#EAEAEA] rounded-2xl p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                      deliveringItem.kind === "wholesale"
+                        ? "bg-indigo-50 text-indigo-700"
+                        : "bg-sky-50 text-sky-700"
+                    }`}
+                  >
+                    {deliveringItem.kind === "wholesale"
+                      ? "Wholesaler"
+                      : "Customer"}
+                  </span>
+                  <h2 className="font-bold text-xl text-[#111111] mt-1.5">
+                    {deliveringItem.title}
+                  </h2>
+                  <p className="text-xs text-[#707072] mt-0.5">
+                    {deliveringItem.subtitle}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <div className="text-[11px] font-semibold text-[#707072] uppercase">
+                    Amount
+                  </div>
+                  <div className="font-bold text-xl text-[#111111]">
+                    ₹{deliveringItem.amount.toLocaleString("en-IN")}
+                  </div>
+                </div>
+              </div>
+
+              {deliveringItem.phone && (
+                <div className="pt-2 border-t border-[#F0F0F0] flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-semibold text-[#707072]">
+                      Phone Number
+                    </div>
+                    <div className="font-bold text-sm text-[#111111]">
+                      {deliveringItem.phone}
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <a
+                      href={`tel:${deliveringItem.phone}`}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 text-[#007D48] text-xs font-bold"
+                    >
+                      <Phone className="w-3.5 h-3.5" /> Call
+                    </a>
+                    <a
+                      href={`https://wa.me/91${deliveringItem.phone.replace(/\D/g, "").slice(-10)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-green-50 text-green-700 text-xs font-bold"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              {deliveringItem.address && (
+                <div className="pt-2 border-t border-[#F0F0F0]">
+                  <div className="text-[11px] font-semibold text-[#707072] mb-1">
+                    Full Delivery Address
+                  </div>
+                  <div className="flex items-start gap-2 text-sm text-[#222] bg-[#F8F8F9] p-3 rounded-xl">
+                    <MapPin className="w-4 h-4 text-[#707072] flex-shrink-0 mt-0.5" />
+                    <span>{deliveringItem.address}</span>
+                  </div>
+                </div>
+              )}
             </div>
+
+            {/* Items List */}
+            {deliveringItem.items?.length > 0 && (
+              <div className="bg-white border border-[#EAEAEA] rounded-2xl p-4 space-y-2.5">
+                <div className="text-xs font-bold uppercase tracking-wider text-[#707072]">
+                  Items in Package ({deliveringItem.items.length})
+                </div>
+                <div className="divide-y divide-[#F0F0F0]">
+                  {deliveringItem.items.map((it: any, i: number) => (
+                    <div
+                      key={i}
+                      className="py-2 flex items-center justify-between text-sm"
+                    >
+                      <span className="font-medium text-[#111111]">
+                        {it.name || it.product_name}{" "}
+                        {it.weight ? (
+                          <span className="text-[#707072]">({it.weight})</span>
+                        ) : (
+                          ""
+                        )}
+                      </span>
+                      <span className="font-bold text-[#111111]">
+                        × {it.quantity || it.qty || 1}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Action Area */}
+            {(deliveringItem.status === "packed" ||
+              deliveringItem.status === "ready_for_dispatch" ||
+              deliveringItem.status === "ready_for_pickup") && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  await handleManualDispatch(deliveringItem);
+                  setDeliveringItem(null);
+                }}
+                className="w-full py-3.5 rounded-2xl bg-purple-600 text-white text-sm font-bold flex items-center justify-center gap-2"
+              >
+                <Send className="w-4 h-4" /> Mark Dispatched
+              </button>
+            )}
+
+            {(deliveringItem.status === "dispatched" ||
+              deliveringItem.status === "out_for_delivery") && (
+              <div className="bg-white border border-[#EAEAEA] rounded-2xl p-4 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#555] mb-1.5">
+                    Delivery Note (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Received by Ramesh / Cash paid"
+                    value={deliveryNote}
+                    onChange={(e) => setDeliveryNote(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] rounded-xl"
+                  />
+                </div>
+
+                {/* Swipe-to-Confirm Slider */}
+                <div>
+                  <div className="relative h-14 rounded-2xl bg-[#E8F5EE] border-2 border-[#007D48]/30 overflow-hidden select-none flex items-center justify-center">
+                    <div
+                      className="absolute inset-y-0 left-0 bg-[#007D48]/20 transition-none"
+                      style={{ width: `${swipeProgress}%` }}
+                    />
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#007D48] pointer-events-none">
+                      {submitting
+                        ? "Updating Delivery..."
+                        : swipeProgress >= 90
+                        ? "Release to Mark Delivered!"
+                        : "Swipe Right to Mark Delivered →"}
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={swipeProgress}
+                      disabled={submitting}
+                      onChange={(e) => setSwipeProgress(Number(e.target.value))}
+                      onTouchEnd={() => {
+                        if (swipeProgress >= 90 && !submitting) {
+                          handleConfirmDelivered();
+                        } else {
+                          setSwipeProgress(0);
+                        }
+                      }}
+                      onMouseUp={() => {
+                        if (swipeProgress >= 90 && !submitting) {
+                          handleConfirmDelivered();
+                        } else {
+                          setSwipeProgress(0);
+                        }
+                      }}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      aria-label="Swipe to mark delivered"
+                    />
+                  </div>
+                  <p className="text-[11px] text-[#707072] text-center mt-1.5">
+                    Slide all the way to the right to confirm delivery
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {deliveringItem.status === "delivered" && (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-center text-sm font-bold text-[#007D48]">
+                ✓ Delivered
+                {deliveringItem.delivered_by
+                  ? ` by ${deliveringItem.delivered_by}`
+                  : ""}
+                {deliveringItem.delivery_note
+                  ? ` — "${deliveringItem.delivery_note}"`
+                  : ""}
+              </div>
+            )}
           </div>
         </div>
       )}
