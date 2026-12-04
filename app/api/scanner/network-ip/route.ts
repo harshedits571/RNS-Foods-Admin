@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import os from "os";
+import { requireAdminSession } from "@/lib/auth/admin-guard";
 
 export async function GET() {
+  const authCheck = await requireAdminSession();
+  if (!authCheck.ok) return authCheck.response;
   const interfaces = os.networkInterfaces();
   let lanIp: string | null = null;
 

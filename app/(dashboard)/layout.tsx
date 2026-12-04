@@ -1,10 +1,17 @@
+import { redirect } from "next/navigation";
 import { Sidebar } from "@/components/admin/Sidebar";
+import { requireAdminSession } from "@/lib/auth/admin-guard";
 
-export default function DashboardLayout({
+export default async function DashboardLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const authCheck = await requireAdminSession();
+  if (!authCheck.ok) {
+    redirect("/login");
+  }
+
   return (
     <div className="flex min-h-screen bg-[#FAFAFA] text-[#111111]">
       <Sidebar />

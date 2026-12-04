@@ -48,7 +48,7 @@ export async function POST(request: Request) {
       httpOnly: true,
       sameSite: "lax",
       path: "/",
-      maxAge: 60 * 60 * 24 * 7,
+      maxAge: 60 * 60,
       secure: process.env.NODE_ENV === "production",
     });
     return res;
@@ -64,6 +64,7 @@ export async function DELETE() {
     sameSite: "lax",
     path: "/",
     maxAge: 0,
+    secure: process.env.NODE_ENV === "production",
   });
   return res;
 }

@@ -341,6 +341,15 @@ const GST_INVOICE_STYLES = `
   }
 `;
 
+function escHtml(v: unknown): string {
+  return String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderGstInvoicePageHtml(
   invoice: any,
   settings: BillingSettings,
@@ -429,8 +438,8 @@ function renderGstInvoicePageHtml(
 
   const addr = invoice.customer_address
     ? typeof invoice.customer_address === "string"
-      ? invoice.customer_address
-      : `${invoice.customer_address.street || ""}${invoice.customer_address.landmark ? ", " + invoice.customer_address.landmark : ""}<br/>${invoice.customer_address.city || ""}, ${invoice.customer_address.state || ""} - ${invoice.customer_address.pincode || ""}`
+      ? escHtml(invoice.customer_address)
+      : `${escHtml(invoice.customer_address.street || "")}${invoice.customer_address.landmark ? ", " + escHtml(invoice.customer_address.landmark) : ""}<br/>${escHtml(invoice.customer_address.city || "")}, ${escHtml(invoice.customer_address.state || "")} - ${escHtml(invoice.customer_address.pincode || "")}`
     : "";
 
   const grandTotal = Number(invoice.grand_total || 0);
@@ -474,29 +483,29 @@ function renderGstInvoicePageHtml(
 
             <div>
               <div class="info-label">Bill To / Ship To</div>
-              <div style="font-weight:700;color:#0f172a;">${invoice.customer_name || ""}</div>
+              <div style="font-weight:700;color:#0f172a;">${escHtml(invoice.customer_name || "")}</div>
               ${addr ? `<div style="color:#475569;margin-top:2px;">${addr}</div>` : ""}
-              <div style="color:#475569;">Ph: ${invoice.customer_phone || ""}</div>
-              ${invoice.customer_email ? `<div style="color:#475569;">${invoice.customer_email}</div>` : ""}
-              <div style="margin-top:4px;"><strong>Place of Supply:</strong> ${invoice.customer_state || settings.state || "Maharashtra"}</div>
-              ${invoice.customer_gstin ? `<div><strong>GSTIN:</strong> ${invoice.customer_gstin}</div>` : ""}
+              <div style="color:#475569;">Ph: ${escHtml(invoice.customer_phone || "")}</div>
+              ${invoice.customer_email ? `<div style="color:#475569;">${escHtml(invoice.customer_email)}</div>` : ""}
+              <div style="margin-top:4px;"><strong>Place of Supply:</strong> ${escHtml(invoice.customer_state || settings.state || "Maharashtra")}</div>
+              ${invoice.customer_gstin ? `<div><strong>GSTIN:</strong> ${escHtml(invoice.customer_gstin)}</div>` : ""}
             </div>
 
             <div>
               <div class="info-label">Dispatch & Tax Info</div>
               <div><strong>Supply:</strong> ${isInterState ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)"}</div>
               <div><strong>Tax Mode:</strong> ${invoice.tax_inclusive !== false ? "MRP Inclusive" : "Tax Exclusive"}</div>
-              ${invoice.payment_mode ? `<div><strong>Mode:</strong> ${invoice.payment_mode}</div>` : ""}
+              ${invoice.payment_mode ? `<div><strong>Mode:</strong> ${escHtml(invoice.payment_mode)}</div>` : ""}
               ${invoice.reverse_charge ? `<div><strong>Reverse Charge:</strong> Yes</div>` : ""}
-              ${invoice.waybill_no ? `<div><strong>Waybill No:</strong> ${invoice.waybill_no}</div>` : ""}
-              ${invoice.vehicle_no ? `<div><strong>Vehicle No:</strong> ${invoice.vehicle_no}</div>` : ""}
-              ${invoice.shipping_method ? `<div><strong>Shipping:</strong> ${invoice.shipping_method}</div>` : ""}
+              ${invoice.waybill_no ? `<div><strong>Waybill No:</strong> ${escHtml(invoice.waybill_no)}</div>` : ""}
+              ${invoice.vehicle_no ? `<div><strong>Vehicle No:</strong> ${escHtml(invoice.vehicle_no)}</div>` : ""}
+              ${invoice.shipping_method ? `<div><strong>Shipping:</strong> ${escHtml(invoice.shipping_method)}</div>` : ""}
               <div style="margin-top:6px;">
                 <span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:10.5px;font-weight:700;text-transform:uppercase;${isPaid ? "background:#dcfce7;color:#166534;" : "background:#fef3c7;color:#92400e;"}">
-                  ${invoice.payment_status || "unpaid"}
+                  ${escHtml(invoice.payment_status || "unpaid")}
                 </span>
               </div>
-              ${invoice.notes ? `<div style="margin-top:6px;font-size:11px;color:#475569;"><strong>Note:</strong> ${invoice.notes}</div>` : ""}
+              ${invoice.notes ? `<div style="margin-top:6px;font-size:11px;color:#475569;"><strong>Note:</strong> ${escHtml(invoice.notes)}</div>` : ""}
             </div>
           </div>
 
@@ -618,9 +627,9 @@ function renderGstInvoicePageHtml(
           </div>
 
           <div class="note-box">
-            ${invoice.remarks ? `<div style="margin-bottom:6px;"><strong style="color:#0284c7;text-transform:uppercase;font-size:10px;">Remarks:</strong> ${invoice.remarks}</div>` : ""}
+            ${invoice.remarks ? `<div style="margin-bottom:6px;"><strong style="color:#0284c7;text-transform:uppercase;font-size:10px;">Remarks:</strong> ${escHtml(invoice.remarks)}</div>` : ""}
             <strong style="color:#0284c7;text-transform:uppercase;font-size:10px;">Note / Terms & Conditions:</strong><br/>
-            ${invoice.terms || settings.terms || "Thank you for your business."}
+            ${escHtml(invoice.terms || settings.terms || "Thank you for your business.")}
           </div>
           </div>
         </div>
@@ -762,8 +771,8 @@ export async function openPrintableBulkDeliveryLabels(
     .map((data, idx) => {
       const addr = data.address
         ? typeof data.address === "string"
-          ? data.address
-          : `${data.address.street || ""}${data.address.landmark ? ", " + data.address.landmark : ""}<br/>${data.address.city || ""}, ${data.address.state || ""} - <strong>${data.address.pincode || ""}</strong>`
+          ? escHtml(data.address)
+          : `${escHtml(data.address.street || "")}${data.address.landmark ? ", " + escHtml(data.address.landmark) : ""}<br/>${escHtml(data.address.city || "")}, ${escHtml(data.address.state || "")} - <strong>${escHtml(data.address.pincode || "")}</strong>`
         : "";
 
       const totalQty = (data.items || []).reduce(
@@ -791,10 +800,10 @@ export async function openPrintableBulkDeliveryLabels(
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
               <div style="flex:1;min-width:0;">
                 <div class="lbl-head">DELIVERY ADDRESS (TO):</div>
-                <div style="font-size:15px;font-weight:800;color:#000;">${data.customerName}</div>
+                <div style="font-size:15px;font-weight:800;color:#000;">${escHtml(data.customerName)}</div>
                 <div style="font-size:12px;line-height:1.4;margin-top:3px;">${addr}</div>
-                <div style="font-size:12.5px;font-weight:800;margin-top:4px;">Ph: ${data.phone}</div>
-                ${data.notes ? `<div style="font-size:10.5px;background:#f3f4f6;padding:4px 7px;margin-top:5px;border-left:2.5px solid #111;"><strong>Note:</strong> ${data.notes}</div>` : ""}
+                <div style="font-size:12.5px;font-weight:800;margin-top:4px;">Ph: ${escHtml(data.phone)}</div>
+                ${data.notes ? `<div style="font-size:10.5px;background:#f3f4f6;padding:4px 7px;margin-top:5px;border-left:2.5px solid #111;"><strong>Note:</strong> ${escHtml(data.notes)}</div>` : ""}
               </div>
               <div style="display:flex;flex-direction:column;gap:4px;align-items:center;flex-shrink:0;">
                 <img src="${qrDataUrl}" alt="Order QR" style="width:108px;height:108px;border:1px solid #ddd;padding:3px;background:#fff;image-rendering:pixelated;" />

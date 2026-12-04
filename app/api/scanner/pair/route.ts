@@ -1,7 +1,19 @@
 import { NextResponse } from "next/server";
 import { getScanSession, saveScanSession } from "@/lib/scanner-store";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
+  const ip = getClientIp(request);
+  const rl = checkRateLimit(`scanner-pair:${ip}`, {
+    limit: 20,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many pairing attempts. Please wait a minute." },
+      { status: 429 }
+    );
+  }
   try {
     const { sessionId, pairKey } = await request.json();
     if (!sessionId || !pairKey) {

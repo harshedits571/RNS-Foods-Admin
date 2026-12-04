@@ -303,27 +303,35 @@ export default function OrdersPage() {
     }
   };
 
+  const escHtml = (v: unknown) =>
+    String(v ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
   const handlePrintInvoice = (order: Order) => {
     const itemsRows = (order.items || [])
       .map(
         (i) => `
         <tr>
-          <td style="padding:10px;border-bottom:1px solid #eee;">${i.name} (${i.weight})</td>
-          <td style="padding:10px;border-bottom:1px solid #eee;text-align:center;">${i.quantity}</td>
-          <td style="padding:10px;border-bottom:1px solid #eee;text-align:right;">₹${i.price}</td>
-          <td style="padding:10px;border-bottom:1px solid #eee;text-align:right;font-weight:600;">₹${i.price * i.quantity}</td>
+          <td style="padding:10px;border-bottom:1px solid #eee;">${escHtml(i.name)} (${escHtml(i.weight)})</td>
+          <td style="padding:10px;border-bottom:1px solid #eee;text-align:center;">${Number(i.quantity) || 0}</td>
+          <td style="padding:10px;border-bottom:1px solid #eee;text-align:right;">₹${Number(i.price) || 0}</td>
+          <td style="padding:10px;border-bottom:1px solid #eee;text-align:right;font-weight:600;">₹${(Number(i.price) || 0) * (Number(i.quantity) || 0)}</td>
         </tr>`
       )
       .join("");
 
     const addr = order.address
-      ? `${order.address.street}${order.address.landmark ? ", " + order.address.landmark : ""}, ${order.address.city}, ${order.address.state} - ${order.address.pincode}`
+      ? escHtml(`${order.address.street}${order.address.landmark ? ", " + order.address.landmark : ""}, ${order.address.city}, ${order.address.state} - ${order.address.pincode}`)
       : "";
 
     const html = `
       <html>
         <head>
-          <title>Invoice #${order.id}</title>
+          <title>Invoice #${escHtml(order.id)}</title>
           <style>
             body { font-family: Arial, sans-serif; color: #111; padding: 32px; max-width: 720px; margin: 0 auto; }
             h1 { margin: 0; font-size: 24px; letter-spacing: 1px; }
@@ -339,18 +347,18 @@ export default function OrdersPage() {
           <div style="display:flex;justify-content:space-between;align-items:flex-start;">
             <div>
               <h1>ORDER INVOICE</h1>
-              <p class="muted">Order ID: #${order.id}</p>
-              <p class="muted">Date: ${new Date(order.created_at).toLocaleString()}</p>
+              <p class="muted">Order ID: #${escHtml(order.id)}</p>
+              <p class="muted">Date: ${escHtml(new Date(order.created_at).toLocaleString())}</p>
             </div>
             <button onclick="window.print()" style="padding:8px 16px;background:#111;color:#fff;border:none;border-radius:6px;cursor:pointer;">Print</button>
           </div>
           <div class="box">
             <strong>Customer Details</strong><br/>
-            <span>${order.customer_name}</span><br/>
-            <span>Phone: ${order.phone}</span><br/>
-            ${order.email ? `<span>Email: ${order.email}</span><br/>` : ""}
+            <span>${escHtml(order.customer_name)}</span><br/>
+            <span>Phone: ${escHtml(order.phone)}</span><br/>
+            ${order.email ? `<span>Email: ${escHtml(order.email)}</span><br/>` : ""}
             <span>Address: ${addr}</span>
-            ${order.notes ? `<br/><span>Notes: ${order.notes}</span>` : ""}
+            ${order.notes ? `<br/><span>Notes: ${escHtml(order.notes)}</span>` : ""}
           </div>
           <table>
             <thead>
@@ -471,10 +479,10 @@ export default function OrdersPage() {
           (o, idx) => `
           <tr>
             <td>${idx + 1}</td>
-            <td style="font-family:monospace;font-weight:700;">#${o.id}</td>
-            <td>${o.customer_name}</td>
-            <td>${o.phone}</td>
-            <td>${o.address ? `${o.address.city || ""}, ${o.address.pincode || ""}` : ""}</td>
+            <td style="font-family:monospace;font-weight:700;">#${escHtml(o.id)}</td>
+            <td>${escHtml(o.customer_name)}</td>
+            <td>${escHtml(o.phone)}</td>
+            <td>${o.address ? escHtml(`${o.address.city || ""}, ${o.address.pincode || ""}`) : ""}</td>
             <td style="text-align:right;font-weight:700;">₹${Number(o.total_amount || 0).toLocaleString("en-IN")}</td>
           </tr>`
         )

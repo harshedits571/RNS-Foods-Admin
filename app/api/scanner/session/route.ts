@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { createScanSession, getScanSession } from "@/lib/scanner-store";
+import { requireAdminSession } from "@/lib/auth/admin-guard";
 
 export async function POST(request: Request) {
+  const authCheck = await requireAdminSession();
+  if (!authCheck.ok) return authCheck.response;
   try {
     const {
       sessionId,
@@ -47,6 +50,8 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
+  const authCheck = await requireAdminSession();
+  if (!authCheck.ok) return authCheck.response;
   const { searchParams } = new URL(request.url);
   const sessionId = searchParams.get("s") || "";
   const session = await getScanSession(sessionId);

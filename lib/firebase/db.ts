@@ -16,12 +16,27 @@ import {
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "./config";
 
+const ALLOWED_IMAGE_TYPES: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+
 export async function uploadImageToFirebase(
   file: File,
   folder: string
 ): Promise<string> {
-  const ext = file.name.split(".").pop() || "jpg";
-  const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  const safeExt = ALLOWED_IMAGE_TYPES[file.type];
+  if (!safeExt) {
+    throw new Error("Only JPG, PNG, WebP, and GIF images are allowed.");
+  }
+  if (file.size <= 0 || file.size > MAX_UPLOAD_BYTES) {
+    throw new Error("Image file size must be under 5 MB.");
+  }
+  const safeFolder = folder.replace(/[^a-zA-Z0-9_-]/g, "");
+  const path = `${safeFolder}/${Date.now()}-${Math.random().toString(36).slice(2)}.${safeExt}`;
   const storageRef = ref(storage, path);
   await uploadBytes(storageRef, file, { contentType: file.type });
   return getDownloadURL(storageRef);
@@ -861,7 +876,7 @@ export const DEFAULT_DELIVERY_CONFIG: DeliveryConfig = {
   city: "Ranebennur",
   pincodes: ["581115"],
   access_pin: "1234",
-  app_url: "http://localhost:3002",
+  app_url: "/delivery",
 };
 
 export async function getDeliveryConfig(): Promise<DeliveryConfig> {

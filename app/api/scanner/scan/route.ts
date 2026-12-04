@@ -7,6 +7,7 @@ import {
   saveScanSession,
   type ScanEvent,
 } from "@/lib/scanner-store";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 let cachedProducts: {
   items: { id: string; name: string; slug: string; variants: any[] }[];
@@ -30,6 +31,17 @@ async function getCachedScannerProducts() {
 }
 
 export async function POST(request: Request) {
+  const ip = getClientIp(request);
+  const rl = checkRateLimit(`scanner-scan:${ip}`, {
+    limit: 120,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many scan requests. Please slow down." },
+      { status: 429 }
+    );
+  }
   try {
     const { sessionId, pairKey, code, quantity, forceConfirm } =
       await request.json();

@@ -97,7 +97,7 @@ export default function DeliveryOpsPage() {
     city: "Ranebennur",
     pincodes: ["581115"],
     access_pin: "1234",
-    app_url: "http://localhost:3002",
+    app_url: "/delivery",
   });
   const [pincodeInput, setPincodeInput] = useState("581115");
   const [logs, setLogs] = useState<FieldLog[]>([]);
@@ -402,7 +402,14 @@ export default function DeliveryOpsPage() {
             City & PIN Settings
           </button>
           <a
-            href={config.app_url || "http://localhost:3002"}
+            href={
+              !config.app_url ||
+              /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.|10\.)/i.test(
+                config.app_url.trim()
+              )
+                ? "/delivery"
+                : config.app_url
+            }
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[#111111] text-white hover:bg-black"
@@ -471,7 +478,7 @@ export default function DeliveryOpsPage() {
                   setConfig({ ...config, app_url: e.target.value })
                 }
                 className="w-full px-3 py-2 text-sm border border-[#E5E5E5] rounded-xl"
-                placeholder="http://localhost:3002"
+                placeholder="/delivery"
               />
               <button
                 type="submit"

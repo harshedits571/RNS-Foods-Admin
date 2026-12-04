@@ -1,5 +1,7 @@
 import { doc, getDoc } from "firebase/firestore";
+import { redirect } from "next/navigation";
 import { db } from "@/lib/firebase/config";
+import { requireAdminSession } from "@/lib/auth/admin-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +10,10 @@ export default async function BoxDetailsPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const authCheck = await requireAdminSession();
+  if (!authCheck.ok) {
+    redirect("/login");
+  }
   const { id } = await params;
   const snap = await getDoc(doc(db, "orders", id));
 
