@@ -492,6 +492,11 @@ export default function DeliveryAppPage() {
           staffName,
           deliveryNote
         );
+        fetch("/api/delivery/notify-delivered", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderId: deliveringItem.id }),
+        }).catch(() => {});
       } else {
         await markWholesaleOrderDelivered(
           deliveringItem.id,

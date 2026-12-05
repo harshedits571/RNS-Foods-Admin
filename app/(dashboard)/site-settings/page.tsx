@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Sparkles,
   Bell,
+  Mail,
 } from "lucide-react";
 import { uploadImageToFirebase } from "@/lib/firebase/db";
 
@@ -25,6 +26,11 @@ const DEFAULTS = {
   whatsapp_cta_text: "Order on WhatsApp",
   telegram_bot_token: "",
   telegram_chat_id: "",
+  email_auto_enabled: true,
+  email_on_order_placed: true,
+  email_on_order_confirmed: true,
+  email_on_order_delivered: true,
+  email_on_order_cancelled: true,
 };
 
 export default function SiteSettingsPage() {
@@ -52,6 +58,16 @@ export default function SiteSettingsPage() {
               data.telegram_bot_token ?? DEFAULTS.telegram_bot_token,
             telegram_chat_id:
               data.telegram_chat_id ?? DEFAULTS.telegram_chat_id,
+            email_auto_enabled:
+              data.email_auto_enabled ?? DEFAULTS.email_auto_enabled,
+            email_on_order_placed:
+              data.email_on_order_placed ?? DEFAULTS.email_on_order_placed,
+            email_on_order_confirmed:
+              data.email_on_order_confirmed ?? DEFAULTS.email_on_order_confirmed,
+            email_on_order_delivered:
+              data.email_on_order_delivered ?? DEFAULTS.email_on_order_delivered,
+            email_on_order_cancelled:
+              data.email_on_order_cancelled ?? DEFAULTS.email_on_order_cancelled,
           });
           setPreviewUrl(data.hero_image_url || DEFAULTS.hero_image_url);
         }
@@ -365,6 +381,125 @@ export default function SiteSettingsPage() {
                 className="w-full px-3.5 py-2.5 bg-[#F9F9F9] border border-[#E5E5E5] rounded-xl text-sm text-[#111111] focus:outline-none focus:ring-2 focus:ring-[#111111] focus:bg-white"
               />
             </div>
+          </div>
+        </div>
+
+        {/* Automated Customer Order Emails */}
+        <div className="bg-white rounded-2xl border border-[#EAEAEA] p-6 space-y-5 shadow-xs">
+          <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#EAEAEA]">
+            <div className="flex items-center gap-2">
+              <Mail className="w-4 h-4 text-[#111111]" />
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-[#111111]">
+                  Automated Customer Order Emails
+                </h2>
+                <p className="text-xs text-[#707072] mt-0.5">
+                  Control transactional order updates, PDF invoices, and review requests sent to customers.
+                </p>
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-[#111111]">
+              <input
+                type="checkbox"
+                checked={form.email_auto_enabled}
+                onChange={(e) =>
+                  setForm({ ...form, email_auto_enabled: e.target.checked })
+                }
+                className="w-4 h-4 accent-[#111111]"
+              />
+              Master Enable
+            </label>
+          </div>
+
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 ${
+              !form.email_auto_enabled ? "opacity-50 pointer-events-none" : ""
+            }`}
+          >
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-[#EAEAEA] bg-[#FAFAFA] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.email_on_order_placed}
+                onChange={(e) =>
+                  setForm({ ...form, email_on_order_placed: e.target.checked })
+                }
+                className="mt-0.5 w-4 h-4 accent-[#111111]"
+              />
+              <div>
+                <div className="text-xs font-bold text-[#111111]">
+                  1. Order Placed Email
+                </div>
+                <div className="text-[11px] text-[#707072] mt-0.5">
+                  Sends order summary, ID &amp; tracking link right after checkout.
+                </div>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-[#EAEAEA] bg-[#FAFAFA] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.email_on_order_confirmed}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    email_on_order_confirmed: e.target.checked,
+                  })
+                }
+                className="mt-0.5 w-4 h-4 accent-[#111111]"
+              />
+              <div>
+                <div className="text-xs font-bold text-[#111111]">
+                  2. Order Confirmed Email
+                </div>
+                <div className="text-[11px] text-[#707072] mt-0.5">
+                  Sends confirmation update when order status is marked Confirmed.
+                </div>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-[#EAEAEA] bg-[#FAFAFA] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.email_on_order_delivered}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    email_on_order_delivered: e.target.checked,
+                  })
+                }
+                className="mt-0.5 w-4 h-4 accent-[#111111]"
+              />
+              <div>
+                <div className="text-xs font-bold text-[#111111]">
+                  3. Delivered + PDF Invoice
+                </div>
+                <div className="text-[11px] text-[#707072] mt-0.5">
+                  Attaches GST PDF invoice &amp; asks for a review when Delivered.
+                </div>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-[#EAEAEA] bg-[#FAFAFA] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.email_on_order_cancelled}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    email_on_order_cancelled: e.target.checked,
+                  })
+                }
+                className="mt-0.5 w-4 h-4 accent-[#111111]"
+              />
+              <div>
+                <div className="text-xs font-bold text-[#111111]">
+                  4. Order Cancelled Email
+                </div>
+                <div className="text-[11px] text-[#707072] mt-0.5">
+                  Sends cancellation confirmation when order is cancelled.
+                </div>
+              </div>
+            </label>
           </div>
         </div>
 

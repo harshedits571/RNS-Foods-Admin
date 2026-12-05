@@ -22,6 +22,8 @@ import {
   Store,
   FlaskConical,
   Truck,
+  Megaphone,
+  QrCode,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { signOut } from "firebase/auth";
@@ -36,6 +38,8 @@ const navItems = [
   { label: "Wholesalers", href: "/wholesalers", icon: Store },
   { label: "Free Samples", href: "/free-samples", icon: FlaskConical },
   { label: "Customers", href: "/customers", icon: Users },
+  { label: "Campaigns", href: "/campaigns", icon: Megaphone },
+  { label: "UPI Gateway", href: "/upi-gateway", icon: QrCode },
   { label: "Invoices & GST", href: "/billing", icon: Receipt },
   { label: "Categories", href: "/categories", icon: Tags },
   { label: "Products", href: "/products", icon: Package },

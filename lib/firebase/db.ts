@@ -333,6 +333,17 @@ export async function updateOrderDetails(
 
   const updateData = { ...payload, updated_at: now };
   await updateDoc(docRef, updateData);
+
+  if (payload.payment_status && existingData.invoice_id) {
+    try {
+      await updateDoc(doc(db, "invoices", String(existingData.invoice_id)), {
+        payment_status: payload.payment_status,
+        updated_at: now,
+      });
+    } catch {
+      // ignore if invoice doc doesn't exist
+    }
+  }
   const updated = await getDoc(docRef);
   return { id: updated.id, ...updated.data() };
 }

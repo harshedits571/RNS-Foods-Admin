@@ -888,6 +888,19 @@ export default function OrdersPage() {
                     <span>Order Total</span>
                     <span>₹{order.total_amount}</span>
                   </div>
+                  {(order as any).payment_method === "youpi" && (
+                    <div className="mt-2.5 pt-2.5 border-t border-[#EAEAEA] flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-[#707072]">
+                        Paid via <strong>YOUPI PG</strong>
+                        {(order as any).payment_transaction_id
+                          ? ` · UTR/Txn: ${(order as any).payment_transaction_id}`
+                          : ""}
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#007D48] font-bold text-[11px]">
+                        ✓ Paid Online
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
